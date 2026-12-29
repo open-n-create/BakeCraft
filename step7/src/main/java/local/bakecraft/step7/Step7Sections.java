@@ -346,13 +346,15 @@ public final class Step7Sections {
                                 mc.getOverlay().getClass()
                                         .getDeclaredFields();
                         for (java.lang.reflect.Field f : fields) {
-                            if (java.util.concurrent.Future.class
-                                    .isAssignableFrom(f.getType())) {
+                            if (f.getType().getName()
+                                    .contains("CompletableFuture")) {
                                 f.setAccessible(true);
                                 Object future = f.get(mc.getOverlay());
                                 if (future != null) {
-                                    ((java.util.concurrent.Future) future)
-                                            .cancel(true);
+                                    future.getClass()
+                                            .getMethod("cancel",
+                                                    boolean.class)
+                                            .invoke(future, true);
                                     overlayState += "+reload-cancelled";
                                 }
                             }

@@ -97,7 +97,10 @@ public final class DesktopMain {
                     + " screen=" + Step7Sections.screenName());
             String after = Step7Sections.desktopTapSingleplayer();
             out.println("step7 singleplayer tap -> " + after);
-            if (!"SelectWorldScreen".equals(after)) {
+            // No worlds yet: vanilla skips straight to
+            // CreateWorldScreen from Singleplayer.
+            if (!"SelectWorldScreen".equals(after)
+                    && !"CreateWorldScreen".equals(after)) {
                 out.println("FAIL desktop singleplayer tap screen="
                         + after);
                 System.exit(1);
