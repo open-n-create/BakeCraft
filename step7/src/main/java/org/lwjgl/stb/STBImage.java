@@ -73,6 +73,14 @@ public final class STBImage {
         return stbi_load_from_callbacks(callbacks.readCallback, user,
                 x, y, channelsInFile, desiredChannels);
     }
+    // PngInfo: dimensions only, through the same callbacks.
+    public static boolean stbi_info_from_callbacks(
+            STBIIOCallbacks callbacks, long user,
+            IntBuffer x, IntBuffer y, IntBuffer channelsInFile) {
+        ByteBuffer image = stbi_load_from_callbacks(callbacks, user,
+                x, y, channelsInFile, 4);
+        return image != null;
+    }
     public static String stbi_failure_reason() { return failure; }
     public static void stbi_image_free(ByteBuffer image) {}
     public static void nstbi_image_free(long image) {}
