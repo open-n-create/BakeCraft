@@ -22,7 +22,7 @@
        so tree-shaking alone would strip the provider. Force-link the
        provider entry points; their reachable graph follows. -->
   <forceLinkClasses>
-    <pattern>org.apache.logging.log4j.core.impl.Log4jProvider</pattern>
+    <pattern>org.apache.logging.log4j.core.impl.Log4jContextFactory</pattern>
     <pattern>org.apache.logging.log4j.core.LoggerContext</pattern>
     <pattern>org.apache.logging.log4j.core.config.DefaultConfiguration</pattern>
     <pattern>org.apache.logging.log4j.core.config.Configurator</pattern>
