@@ -98,6 +98,12 @@ public final class VanillaSections {
         try {
             java.security.Security.insertProviderAt(
                 new bakecraft.shim.BakeTlsProvider(), 1);
+            // RSA KeyFactory/Signature providers are tree-shaken the
+            // same way; without this, authlib's yggdrasil key load
+            // fails and Minecraft.<init> stops at the session
+            // service (Step 7 round 5 XR log).
+            java.security.Security.insertProviderAt(
+                new bakecraft.shim.BakeRsaProvider(), 1);
         } catch (Throwable ignored) {
         }
 

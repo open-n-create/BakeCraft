@@ -1015,6 +1015,61 @@ class RewriteVisitor extends ClassVisitor {
     @Override
     MethodVisitor visitMethod(int access, String name, String desc,
                               String signature, String[] exceptions) {
+        // RenderStateShard setup lambdas dereference
+        // Minecraft.getInstance() (textureManager / gameRenderer /
+        // mainRenderTarget / levelRenderer). BakeCraft renders the
+        // title path before Minecraft.<init> completes, so those
+        // fields are null and Font.drawShadow -> RenderType.text
+        // endBatch NPEs every frame, leaving the Tesselator builder
+        // building and poisoning the next frame (Step 7 round 5 XR:
+        // no text, glitchy panorama/logo, ERROR NPE). Point the
+        // shard lambdas at bakecraft.shim.RenderShards instead:
+        // texture binds through Step7Sections' TextureManager,
+        // lightmap/overlay no-op (FF emulation ignores lightmap
+        // UVs), output targets bind the GLKView default FBO.
+        // Output targets are RenderStateShard lambda$static$31..44
+        // (MAIN_TARGET at source line ~650 through ITEM_ENTITY_TARGET
+        // ~704 in the official mappings).
+        boolean shardTexture =
+            className == 'net/minecraft/client/renderer/RenderStateShard$TextureStateShard' &&
+            name == 'lambda$new$0' &&
+            desc == '(Lnet/minecraft/resources/ResourceLocation;ZZ)V'
+        boolean shardNoop =
+            ((className == 'net/minecraft/client/renderer/RenderStateShard$LightmapStateShard' ||
+              className == 'net/minecraft/client/renderer/RenderStateShard$OverlayStateShard') &&
+             (name == 'lambda$new$0' || name == 'lambda$new$1') &&
+             desc == '(Z)V')
+        boolean shardOutput =
+            className == 'net/minecraft/client/renderer/RenderStateShard' &&
+            desc == '()V' && name.startsWith('lambda$static$') &&
+            name.substring('lambda$static$'.length()).isInteger() &&
+            name.substring('lambda$static$'.length()).toInteger() >= 31 &&
+            name.substring('lambda$static$'.length()).toInteger() <= 44
+        if (shardTexture || shardNoop || shardOutput) {
+            MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions)
+            if (mv != null) {
+                mv.visitCode()
+                if (shardTexture) {
+                    mv.visitVarInsn(Opcodes.ALOAD, 0)
+                    mv.visitVarInsn(Opcodes.ILOAD, 1)
+                    mv.visitVarInsn(Opcodes.ILOAD, 2)
+                    mv.visitMethodInsn(Opcodes.INVOKESTATIC,
+                        'bakecraft/shim/RenderShards', 'setupTexture',
+                        '(Lnet/minecraft/resources/ResourceLocation;ZZ)V', false)
+                    mv.visitMaxs(3, 3)
+                } else if (shardOutput) {
+                    mv.visitMethodInsn(Opcodes.INVOKESTATIC,
+                        'bakecraft/shim/RenderShards', 'bindMainTarget',
+                        '()V', false)
+                    mv.visitMaxs(0, 0)
+                } else {
+                    mv.visitMaxs(0, 1)
+                }
+                mv.visitInsn(Opcodes.RETURN)
+                mv.visitEnd()
+            }
+            return null
+        }
         // log4j caller-class discovery NPEs on MobiVM: SecurityManager
         // .getClassContext() returns null there (XR screenshot). Caller
         // class only picks a LoggerContext/classloader, so answering

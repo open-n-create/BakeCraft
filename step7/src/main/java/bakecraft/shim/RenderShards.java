@@ -1,0 +1,70 @@
+package bakecraft.shim;
+
+import com.mojang.blaze3d.systems.RenderSystem;
+
+import net.minecraft.client.renderer.texture.TextureManager;
+import net.minecraft.resources.ResourceLocation;
+
+import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL30;
+
+/**
+ * RenderStateShard setup replacements that do not dereference
+ * Minecraft.getInstance().
+ *
+ * Vanilla shards assume a fully constructed Minecraft:
+ *  - TextureStateShard setup binds through
+ *    Minecraft.getInstance().getTextureManager()
+ *  - Lightmap/Overlay shards go through
+ *    Minecraft.getInstance().gameRenderer
+ *  - OutputStateShard MAIN_TARGET (and the level-renderer targets)
+ *    bind through Minecraft.getInstance().getMainRenderTarget() /
+ *    .levelRenderer
+ * BakeCraft renders the title path before Minecraft.<init> completes
+ * (and the constructor stops partway on device), so instance fields
+ * like textureManager/gameRenderer/mainRenderTarget are still null.
+ * Font.drawShadow -> RenderType.text endBatch -> shard setup then
+ * NPEs every frame, leaves the Tesselator BufferBuilder building,
+ * and the next frame's draws inherit the poisoned state (Step 7
+ * round 5 XR: no text, glitchy panorama/logo, ERROR NPE).
+ *
+ * The build-time RewriteVisitor points those shard lambdas here:
+ * texture binds go through the TextureManager Step7Sections built
+ * (which owns the font atlas), lightmap/overlay are no-ops (the FF
+ * GLES emulation ignores lightmap UVs), and output targets bind the
+ * GLKView default framebuffer through the GL30 shim's 0-translation.
+ */
+public final class RenderShards {
+    private RenderShards() {}
+
+    private static TextureManager textureManager;
+
+    public static void registerTextureManager(TextureManager manager) {
+        textureManager = manager;
+    }
+
+    public static void setupTexture(ResourceLocation location,
+                                    boolean blur, boolean mipmap) {
+        RenderSystem.enableTexture();
+        if (textureManager != null && location != null) {
+            textureManager.bind(location);
+        } else {
+            RenderSystem.bindTexture(0);
+        }
+        int minFilter = mipmap
+                ? (blur ? GL11.GL_LINEAR_MIPMAP_LINEAR
+                        : GL11.GL_NEAREST_MIPMAP_LINEAR)
+                : (blur ? GL11.GL_LINEAR : GL11.GL_NEAREST);
+        RenderSystem.texParameter(GL11.GL_TEXTURE_2D,
+                GL11.GL_TEXTURE_MIN_FILTER, minFilter);
+        RenderSystem.texParameter(GL11.GL_TEXTURE_2D,
+                GL11.GL_TEXTURE_MAG_FILTER,
+                blur ? GL11.GL_LINEAR : GL11.GL_NEAREST);
+    }
+
+    public static void bindMainTarget() {
+        // GL30 shim translates framebuffer 0 to the captured GLKView
+        // default FBO (desktop semantics vanilla assumes).
+        GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
+    }
+}

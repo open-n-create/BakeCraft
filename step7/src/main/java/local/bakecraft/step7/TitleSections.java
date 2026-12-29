@@ -296,7 +296,7 @@ public final class TitleSections {
             RenderSystem.enableTexture();
             RenderSystem.bindTexture(logoTex);
             int logoX = guiW / 2 - 137;
-            GuiComponent.blit(pose, logoX, 30, 0f, 0f, 256, 44, 256, 256);
+            GuiComponent.blit(pose, logoX, 30, 0f, 0f, 155, 44, 256, 256);
             // Right half of the logo sheet (the "RAFT" continuation).
             GuiComponent.blit(pose, logoX + 155, 30, 0f, 45f, 119, 44, 256, 256);
         }

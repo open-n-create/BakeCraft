@@ -95,3 +95,52 @@ behind logo, button labels + splash + version text, and
 Minecraft.<init> proceeding past Snooper to wherever it stops
 next (named in the log). Desktop+CI still do not prove the XR
 run; jarfs/okhttp paths only execute on device.
+
+## Round 6: glitchy panorama/logo, render NPE, yggdrasil key
+
+Round 5 XR: resources/textures/font sections green, panorama faces
+loaded (nether background visible), but title glitchy (black polygon
+over panorama, striped logo right half, missing button, no text),
+`ERROR: java.lang.NullPointerException` every frame, and
+Minecraft.<init> stopped at `Missing/invalid yggdrasil public key!`.
+
+- **Yggdrasil key**: the DER key is in the fat jar; the failure is
+  `KeyFactory.getInstance("RSA")` - RoboVM security providers are
+  registered by class name and tree-shaken, same trap as
+  MessageDigest (Step 3) and TLS. New `bakecraft.shim
+  .BakeRsaProvider`: pure-Java RSA KeyFactory (X.509 SPKI DER parse)
+  plus SHA1/SHA256/MD5withRSA PKCS#1 v1.5 verify (BigInteger.modPow
+  + Digests hashes), registered next to the TLS provider and
+  force-linked. Signing refused (no private key on device).
+  Verified locally against the real yggdrasil DER (4096-bit) and
+  JDK-signed SHA1/SHA256/MD5 signatures. New `step7-rsa` section
+  exercises exactly authlib's key load before the init probe.
+- **Render NPE / no text**: RenderStateShard setup lambdas
+  dereference `Minecraft.getInstance()` - TextureStateShard binds
+  through `getTextureManager()`, Lightmap/Overlay through
+  `gameRenderer`, OutputStateShard MAIN_TARGET through
+  `getMainRenderTarget()`. Title rendering happens before
+  Minecraft.<init> completes, so those fields are null:
+  Font.drawShadow -> RenderType.text endBatch -> shard setup NPE,
+  leaving the Tesselator BufferBuilder building and poisoning every
+  following draw (the glitch cascade). RewriteVisitor now points
+  those lambdas at `bakecraft.shim.RenderShards`: texture binds
+  through Step7Sections' TextureManager (owns the font atlas),
+  lightmap/overlay no-op (FF emulation ignores lightmap UVs),
+  output targets (lambda$static$31..44) bind the GLKView default
+  FBO. Main also isolates panorama/title/text stages, discards a
+  poisoned builder, resets GL state, and traces the first failure
+  per stage into the copyable log instead of a bare ERROR line.
+- **Panorama black polygon**: cube drawn with depth+cull both off,
+  so all six faces painted in draw order and the far face covered
+  the near one. Panorama now depth-tests (LEQUAL, mask on) so the
+  nearest face wins; Main clears depth before title/text.
+- **Logo**: first blit was 256 wide; vanilla TitleScreen blits
+  155 + 119 (the sheet splits the 274px logo). Fixed to 155.
+
+Expected on XR: step7-rsa green, Minecraft.<init> past the session
+service to wherever it stops next, panorama clean behind logo,
+button labels + splash + version text visible, no ERROR line.
+Desktop pre-flight exercises the same shard/RSA paths (provider
+inserted at position 1, DesktopMain calls renderText), but the XR
+run is still the proof.

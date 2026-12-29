@@ -64,5 +64,10 @@
          construction ClassNotFound stopped Minecraft.<init>).
          Only reached by name, so force-link. -->
     <pattern>com.android.okhttp.**</pattern>
+    <!-- Step 7 round 6: RSA provider SPIs are loaded by class name
+         through java.security.Provider; RenderShards is called from
+         patched RenderStateShard lambdas in the fat jar. -->
+    <pattern>bakecraft.shim.BakeRsaProvider**</pattern>
+    <pattern>bakecraft.shim.RenderShards**</pattern>
   </forceLinkClasses>
 </config>

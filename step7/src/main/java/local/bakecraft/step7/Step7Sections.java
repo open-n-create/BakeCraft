@@ -173,6 +173,11 @@ public final class Step7Sections {
                             + "manager (see its FAIL above)");
                 }
                 textures = new TextureManager(resources);
+                // RenderStateShard texture setup binds through this
+                // manager (patched lambdas -> RenderShards), since
+                // Minecraft.getInstance().getTextureManager() is null
+                // until Minecraft.<init> completes.
+                bakecraft.shim.RenderShards.registerTextureManager(textures);
                 ResourceLocation logoLoc = new ResourceLocation(
                         "minecraft", "textures/gui/title/minecraft.png");
                 net.minecraft.client.renderer.texture.SimpleTexture logo =
@@ -230,6 +235,47 @@ public final class Step7Sections {
                         + " assetIndex=" + (config.location.getAssetIndex() != null)
                         + " version=" + config.game.launchVersion
                         + " demo=" + config.game.demo;
+            }
+        });
+        section(p, "step7-rsa", new Section() {
+            public String run() throws Exception {
+                // Exactly what authlib does in
+                // YggdrasilMinecraftSessionService.<init>: load the
+                // bundled DER key through KeyFactory "RSA". On device
+                // this needs BakeRsaProvider (runtime providers are
+                // tree-shaken); failure here is the yggdrasil Error
+                // that stopped Minecraft.<init> in round 5.
+                java.io.InputStream in = com.mojang.authlib.yggdrasil
+                        .YggdrasilMinecraftSessionService.class
+                        .getResourceAsStream("/yggdrasil_session_pubkey.der");
+                if (in == null) {
+                    throw new IllegalStateException(
+                            "yggdrasil_session_pubkey.der not on classpath");
+                }
+                java.io.ByteArrayOutputStream bos =
+                        new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                in.close();
+                java.security.PublicKey key = java.security.KeyFactory
+                        .getInstance("RSA")
+                        .generatePublic(new java.security.spec
+                                .X509EncodedKeySpec(bos.toByteArray()));
+                java.security.interfaces.RSAPublicKey rsa =
+                        (java.security.interfaces.RSAPublicKey) key;
+                java.security.Signature sig = java.security.Signature
+                        .getInstance("SHA1withRSA");
+                sig.initVerify(key);
+                sig.update("bakecraft".getBytes("UTF-8"));
+                boolean bogus = sig.verify(new byte[
+                        (rsa.getModulus().bitLength() + 7) / 8]);
+                return "step7 rsa yggdrasil key bits="
+                        + rsa.getModulus().bitLength()
+                        + " exponent=" + rsa.getPublicExponent()
+                        + " provider=" + java.security.KeyFactory
+                                .getInstance("RSA").getProvider().getName()
+                        + " bogusSigVerifies=" + bogus;
             }
         });
         section(p, "step7-minecraft-init", new Section() {
@@ -291,7 +337,14 @@ public final class Step7Sections {
         GL11.glFrustum(-f * aspect, f * aspect, -f, f, 0.1, 10.0);
         RenderSystem.matrixMode(GL11.GL_MODELVIEW);
         RenderSystem.loadIdentity();
-        RenderSystem.disableDepthTest();
+        // Depth test ON for the cube: with depth+cull both off, all
+        // six faces paint in draw order and the far face covers the
+        // near one (round 5 XR: big black polygon over the panorama).
+        // Nearest face must win per pixel; Main clears depth again
+        // before the title/text so GUI depth starts clean.
+        RenderSystem.enableDepthTest();
+        GL11.glDepthFunc(GL11.GL_LEQUAL);
+        GL11.glDepthMask(true);
         RenderSystem.disableCull();
         RenderSystem.enableTexture();
         RenderSystem.color4f(1f, 1f, 1f, 1f);
@@ -322,6 +375,7 @@ public final class Step7Sections {
             builder.end();
             BufferUploader.end(builder);
         }
+        RenderSystem.disableDepthTest();
     }
 
     /**

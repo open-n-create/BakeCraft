@@ -4,6 +4,7 @@ import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
 
 import org.robovm.apple.coregraphics.CGPoint;
@@ -74,6 +75,8 @@ public class Main extends UIApplicationDelegateAdapter {
     private volatile boolean sectionsDone;
     private boolean titleDone;
     private boolean titleDiagLogged;
+    private final java.util.Set<String> failedStages =
+            new java.util.HashSet<String>();
     private boolean tickSeen, drawSeen;
     private int tickCount, drawCount;
     private String stage = "launch";
@@ -347,9 +350,24 @@ public class Main extends UIApplicationDelegateAdapter {
             GL11.glColorMask(true, true, true, true);
             int guiScale = Math.max(1, Math.min(w / 320, h / 240));
             if (guiScale < 1) guiScale = 1;
-            Step7Sections.renderPanorama(w / guiScale, h / guiScale, t);
-            TitleSections.renderTitle(w / guiScale, h / guiScale);
-            Step7Sections.renderText(w / guiScale, h / guiScale, t);
+            // Each stage isolated: one throwing stage must not kill
+            // the frame or leave the Tesselator builder building for
+            // the next stage/frame (round 5: font NPE poisoned every
+            // following draw). First failure per stage is traced
+            // into the copyable log.
+            try {
+                Step7Sections.renderPanorama(w / guiScale, h / guiScale, t);
+            } catch (Throwable th) { renderStageFailed("panorama", th); }
+            // Panorama wrote depth; GUI/title/text start from a
+            // clean depth buffer like vanilla's GUI pass.
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
+            GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
+            try {
+                TitleSections.renderTitle(w / guiScale, h / guiScale);
+            } catch (Throwable th) { renderStageFailed("title", th); }
+            try {
+                Step7Sections.renderText(w / guiScale, h / guiScale, t);
+            } catch (Throwable th) { renderStageFailed("text", th); }
             if (!titleDiagLogged) {
                 titleDiagLogged = true;
                 synchronized (results) {
@@ -375,6 +393,35 @@ public class Main extends UIApplicationDelegateAdapter {
             frames = 0;
             fpsWindowStart = now;
             updateOverlay();
+        }
+    }
+
+    private void renderStageFailed(String stageName, Throwable th) {
+        error = stageName + ": " + th;
+        // A stage that died mid-batch leaves the shared Tesselator
+        // builder in building state; discard it so the next stage
+        // can begin cleanly instead of throwing Already building.
+        try {
+            com.mojang.blaze3d.vertex.BufferBuilder builder =
+                    com.mojang.blaze3d.vertex.Tesselator.getInstance()
+                            .getBuilder();
+            if (builder.building()) builder.discard();
+        } catch (Throwable ignored) {}
+        // Reset state a half-finished RenderType setup may have left.
+        try {
+            GL13.glActiveTexture(GL11.GL_TEXTURE0);
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
+            GL11.glDisable(GL11.GL_CULL_FACE);
+            GL11.glDisable(GL11.GL_BLEND);
+            GL11.glDepthMask(true);
+            GL11.glColorMask(true, true, true, true);
+        } catch (Throwable ignored) {}
+        if (failedStages.add(stageName)) {
+            synchronized (results) {
+                results.append("FAIL render-").append(stageName).append("\n")
+                       .append(VanillaSections.trace(th));
+            }
+            resultsVersion++;
         }
     }
 
@@ -447,7 +494,15 @@ public class Main extends UIApplicationDelegateAdapter {
                             + (int) view.getDrawableWidth() + "x" + (int) view.getDrawableHeight() + "\n");
                 }
                 try { render(); } catch (Throwable t) {
-                    error = String.valueOf(t);
+                    error = stage + ": " + t;
+                    if (failedStages.add("render")) {
+                        synchronized (results) {
+                            results.append("FAIL render stage=")
+                                   .append(stage).append("\n")
+                                   .append(VanillaSections.trace(t));
+                        }
+                        resultsVersion++;
+                    }
                     writeResult("FAILED render stage=" + stage + ": " + t + "\n");
                     updateOverlay();
                 }
