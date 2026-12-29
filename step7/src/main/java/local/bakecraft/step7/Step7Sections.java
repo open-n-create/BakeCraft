@@ -342,29 +342,8 @@ public final class Step7Sections {
                     overlayState = mc.getOverlay().getClass()
                             .getSimpleName() + "-bypassed";
                     try {
-                        java.lang.reflect.Field[] fields =
-                                mc.getOverlay().getClass()
-                                        .getDeclaredFields();
-                        StringBuilder fieldDump = new StringBuilder();
-                        for (java.lang.reflect.Field f : fields) {
-                            fieldDump.append(f.getName()).append(':')
-                                    .append(f.getType().getSimpleName())
-                                    .append(',');
-                            if (f.getType().getName()
-                                    .contains("CompletableFuture")) {
-                                f.setAccessible(true);
-                                Object future = f.get(mc.getOverlay());
-                                if (future != null) {
-                                    future.getClass()
-                                            .getMethod("cancel",
-                                                    boolean.class)
-                                            .invoke(future, true);
-                                    overlayState += "+reload-cancelled";
-                                }
-                            }
-                        }
-                        if (overlayState.indexOf("reload-cancelled") < 0) {
-                            overlayState += "+fields=" + fieldDump;
+                        if (cancelReloadFuture(mc.getOverlay(), 0)) {
+                            overlayState += "+reload-cancelled";
                         }
                     } catch (Throwable ignored) {
                         overlayState += "+cancel-failed";
@@ -381,6 +360,33 @@ public final class Step7Sections {
                                 : mc.getOverlay().getClass().getSimpleName());
             }
         });
+    }
+
+    // LoadingOverlay.reload is a ReloadInstance wrapping the
+    // reload CompletableFuture; find and cancel it recursively.
+    private static boolean cancelReloadFuture(Object target, int depth)
+            throws Exception {
+        if (target == null || depth > 3) return false;
+        for (java.lang.reflect.Field f
+                : target.getClass().getDeclaredFields()) {
+            if (java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                continue;
+            }
+            f.setAccessible(true);
+            Object value = f.get(target);
+            if (value == null) continue;
+            if (value.getClass().getName()
+                    .contains("CompletableFuture")) {
+                value.getClass().getMethod("cancel", boolean.class)
+                        .invoke(value, true);
+                return true;
+            }
+            if (f.getName().equals("reload")
+                    && cancelReloadFuture(value, depth + 1)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static GameConfig buildConfig() {
