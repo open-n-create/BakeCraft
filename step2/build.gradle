@@ -1,6 +1,23 @@
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.Handle
+import org.objectweb.asm.MethodVisitor
+import org.objectweb.asm.Opcodes
+import org.objectweb.asm.commons.ClassRemapper
+import org.objectweb.asm.commons.Remapper
+
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+
 buildscript {
     repositories { mavenCentral() }
-    dependencies { classpath 'com.mobidevelop.robovm:robovm-gradle-plugin:2.3.24' }
+    dependencies {
+        classpath 'com.mobidevelop.robovm:robovm-gradle-plugin:2.3.24'
+        classpath 'org.ow2.asm:asm:9.6'
+        classpath 'org.ow2.asm:asm-commons:9.6'
+    }
 }
 apply plugin: 'java'
 apply plugin: 'robovm'
@@ -10,18 +27,314 @@ repositories {
 }
 sourceCompatibility = 1.8
 targetCompatibility = 1.8
+
+// ---------------------------------------------------------------------------
+// Java 8 shim layer.
+//
+// The MobiVM runtime is Java 7 era: no java.util.function, no
+// java.util.stream, no Optional, and no Java 8 default methods on Map /
+// Collection / Comparator etc. Brigadier and DataFixerUpper need all of
+// those (Brandon's XR run died with NoClassDefFoundError:
+// java.util.function.Predicate).
+//
+// Fix, Android-desugar style, at build time:
+//  1. streamsupport (the Java 8 API backport, java8.* packages) is
+//     bytecode-renamed to bakecraft.shim.*
+//  2. Every library jar, plus our own compiled classes, is remapped so
+//     java.util.function / stream / Optional / Spliterator /
+//     CompletableFuture references point at bakecraft.shim.*
+//  3. Calls to Java 8 default/static methods on JDK classes
+//     (Map.getOrDefault, Collection.stream, Comparator.comparing,
+//     String.join, Arrays.stream, ...) are rewritten to static helpers
+//     in bakecraft.shim.Maps / Comparators / Objects / Java8.
+// The phone then runs plain native code: no JVM, no JIT, no phantom
+// classes for the exercised paths.
+// ---------------------------------------------------------------------------
+
+class ShimRemapper extends Remapper {
+    static String mapName(String n) {
+        def prefixes = [
+            'java8/util/function/'   : 'bakecraft/shim/function/',
+            'java8/util/stream/'     : 'bakecraft/shim/stream/',
+            'java8/util/concurrent/' : 'bakecraft/shim/concurrent/',
+            'java8/util/'            : 'bakecraft/shim/',
+            'java8/lang/'            : 'bakecraft/shim/lang/',
+            'java/util/function/'    : 'bakecraft/shim/function/',
+            'java/util/stream/'      : 'bakecraft/shim/stream/',
+        ]
+        for (e in prefixes) {
+            if (n.startsWith(e.key)) return e.value + n.substring(e.key.length())
+        }
+        def concurrent = ['CompletableFuture', 'CompletionStage', 'CompletionException',
+                          'ForkJoinPool', 'ForkJoinTask', 'RecursiveTask',
+                          'RecursiveAction', 'CountedCompleter', 'ThreadLocalRandom']
+        for (c in concurrent) {
+            String p = 'java/util/concurrent/' + c
+            if (n == p || n.startsWith(p + '$')) {
+                return 'bakecraft/shim/concurrent/' + n.substring('java/util/concurrent/'.length())
+            }
+        }
+        def util = ['Optional', 'OptionalInt', 'OptionalLong', 'OptionalDouble',
+                    'Spliterator', 'Spliterators', 'PrimitiveIterator',
+                    'StringJoiner', 'SplittableRandom',
+                    'DoubleSummaryStatistics', 'IntSummaryStatistics',
+                    'LongSummaryStatistics']
+        for (c in util) {
+            String p = 'java/util/' + c
+            if (n == p || n.startsWith(p + '$')) {
+                return 'bakecraft/shim/' + n.substring('java/util/'.length())
+            }
+        }
+        if (n == 'java/lang/FunctionalInterface') return 'bakecraft/shim/lang/FunctionalInterface'
+        return n
+    }
+
+    @Override
+    String map(String internalName) {
+        return mapName(internalName)
+    }
+}
+
+class RewriteMethodVisitor extends MethodVisitor {
+    private final String className
+
+    RewriteMethodVisitor(MethodVisitor mv, String className) {
+        super(Opcodes.ASM9, mv)
+        this.className = className
+    }
+
+    // Returns [owner, name, descriptor] for a static helper call, or null.
+    // Descriptors are left in java.* terms; the ClassRemapper downstream
+    // converts function/stream/Optional types inside them to bakecraft.shim.*.
+    private static List rewrite(String owner, String name, String desc) {
+        def mapDefaults = ['getOrDefault', 'computeIfAbsent', 'computeIfPresent',
+                           'compute', 'merge', 'putIfAbsent', 'forEach',
+                           'replaceAll', 'replace', 'remove']
+        if (owner == 'java/util/Map' && mapDefaults.contains(name)) {
+            return ['bakecraft/shim/Maps', name, '(Ljava/util/Map;' + desc.substring(1)]
+        }
+        def collections = ['java/util/Collection', 'java/util/List', 'java/util/Set',
+                           'java/util/Queue', 'java/util/Deque',
+                           'java/util/SortedSet', 'java/util/NavigableSet']
+        if (collections.contains(owner) && (name == 'stream' || name == 'parallelStream')) {
+            return ['bakecraft/shim/stream/StreamSupport', name,
+                    '(Ljava/util/Collection;)Ljava/util/stream/Stream;']
+        }
+        if (collections.contains(owner) && name == 'spliterator') {
+            return ['bakecraft/shim/Java8', 'spliterator',
+                    '(Ljava/util/Collection;)Ljava/util/Spliterator;']
+        }
+        if ((owner == 'java/lang/Iterable' || collections.contains(owner)) && name == 'forEach') {
+            return ['bakecraft/shim/Java8', 'forEach', '(Ljava/lang/Iterable;' + desc.substring(1)]
+        }
+        if (owner == 'java/util/Collection' && name == 'removeIf') {
+            return ['bakecraft/shim/Java8', 'removeIf', '(Ljava/util/Collection;' + desc.substring(1)]
+        }
+        if (owner == 'java/util/List' && name == 'sort') {
+            return ['java/util/Collections', 'sort', '(Ljava/util/List;' + desc.substring(1)]
+        }
+        if (owner == 'java/util/List' && name == 'replaceAll') {
+            return ['bakecraft/shim/Java8', 'replaceAll', '(Ljava/util/List;' + desc.substring(1)]
+        }
+        def comparatorStatics = ['comparing', 'comparingInt', 'comparingLong',
+                                 'comparingDouble', 'naturalOrder', 'reverseOrder',
+                                 'nullsFirst', 'nullsLast']
+        if (owner == 'java/util/Comparator' && comparatorStatics.contains(name)) {
+            return ['bakecraft/shim/Comparators', name, desc]
+        }
+        def comparatorDefaults = ['thenComparing', 'thenComparingInt',
+                                  'thenComparingLong', 'thenComparingDouble', 'reversed']
+        if (owner == 'java/util/Comparator' && comparatorDefaults.contains(name)) {
+            return ['bakecraft/shim/Comparators', name,
+                    '(Ljava/util/Comparator;' + desc.substring(1)]
+        }
+        if (owner == 'java/util/Map$Entry' &&
+                (name == 'comparingByKey' || name == 'comparingByValue')) {
+            return ['bakecraft/shim/Java8', name, desc]
+        }
+        if (owner == 'java/lang/String' && name == 'join') {
+            return ['bakecraft/shim/Java8', 'join', desc]
+        }
+        if (owner == 'java/util/Arrays' &&
+                ['stream', 'spliterator', 'setAll', 'parallelSetAll', 'parallelSort'].contains(name)) {
+            return ['bakecraft/shim/Java8', name, desc]
+        }
+        if (owner == 'java/util/Objects' &&
+                ['isNull', 'nonNull', 'requireNonNullElse', 'requireNonNullElseGet'].contains(name)) {
+            return ['bakecraft/shim/Objects', name, desc]
+        }
+        if (['java/lang/Integer', 'java/lang/Long', 'java/lang/Double'].contains(owner) &&
+                ['sum', 'max', 'min', 'compareUnsigned', 'divideUnsigned',
+                 'remainderUnsigned'].contains(name)) {
+            return ['bakecraft/shim/Java8', name, desc]
+        }
+        if (owner == 'java/lang/Math' &&
+                ['addExact', 'subtractExact', 'multiplyExact', 'incrementExact',
+                 'decrementExact', 'negateExact', 'toIntExact',
+                 'floorDiv', 'floorMod'].contains(name)) {
+            return ['bakecraft/shim/Java8', name, desc]
+        }
+        return null
+    }
+
+    @Override
+    void visitMethodInsn(int opcode, String owner, String name, String desc, boolean isInterface) {
+        if (className != 'bakecraft/shim/Java8') {
+            List rw = rewrite(owner, name, desc)
+            if (rw != null) {
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, rw[0], rw[1], rw[2], false)
+                return
+            }
+        }
+        super.visitMethodInsn(opcode, owner, name, desc, isInterface)
+    }
+
+    @Override
+    void visitInvokeDynamicInsn(String name, String desc, Handle bsm, Object... args) {
+        Object[] newArgs = args.collect { arg ->
+            if (arg instanceof Handle && className != 'bakecraft/shim/Java8') {
+                Handle h = (Handle) arg
+                // Only static-method references (Integer::sum, Objects::isNull, ...)
+                // can be retargeted safely; instance-method references keep
+                // their handle and rely on the class remap.
+                if (h.tag == Opcodes.H_INVOKESTATIC) {
+                    List rw = rewrite(h.owner, h.name, h.desc)
+                    if (rw != null) {
+                        return new Handle(Opcodes.H_INVOKESTATIC, rw[0], rw[1], rw[2], false)
+                    }
+                }
+            }
+            return arg
+        }
+        super.visitInvokeDynamicInsn(name, desc, bsm, newArgs)
+    }
+}
+
+class RewriteVisitor extends ClassVisitor {
+    private String className
+
+    RewriteVisitor(ClassVisitor cv) {
+        super(Opcodes.ASM9, cv)
+    }
+
+    @Override
+    void visit(int version, int access, String name, String signature,
+               String superName, String[] interfaces) {
+        className = name
+        super.visit(version, access, name, signature, superName, interfaces)
+    }
+
+    @Override
+    MethodVisitor visitMethod(int access, String name, String desc,
+                              String signature, String[] exceptions) {
+        MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions)
+        return mv == null ? null : new RewriteMethodVisitor(mv, className)
+    }
+}
+
+class ShimTool {
+    static byte[] remap(byte[] bytes) {
+        ClassReader cr = new ClassReader(bytes)
+        ClassWriter cw = new ClassWriter(0)
+        ClassVisitor cv = new RewriteVisitor(new ClassRemapper(cw, new ShimRemapper()))
+        cr.accept(cv, 0)
+        return cw.toByteArray()
+    }
+}
+
+configurations {
+    shimLibs
+}
+
 dependencies {
     implementation 'com.mobidevelop.robovm:robovm-rt:2.3.24'
     implementation 'com.mobidevelop.robovm:robovm-cocoatouch:2.3.24'
-    // Exact vanilla 1.16.5 library versions (pure-Java subset)
-    implementation 'com.google.code.gson:gson:2.8.0'
-    implementation 'com.google.guava:guava:21.0'
-    implementation 'it.unimi.dsi:fastutil:8.2.1'
-    implementation 'org.apache.commons:commons-lang3:3.5'
-    implementation 'net.sf.jopt-simple:jopt-simple:5.0.3'
-    implementation 'io.netty:netty-all:4.1.25.Final'
-    implementation 'com.mojang:brigadier:1.0.17'
-    implementation 'com.mojang:datafixerupper:4.0.26'
+    // Exact vanilla 1.16.5 library versions (pure-Java subset).
+    // compileOnly + shimLibs: the original jars never reach RoboVM,
+    // only the remapped fat jar below does.
+    def libs = [
+        'com.google.code.gson:gson:2.8.0',
+        'com.google.guava:guava:21.0',
+        'it.unimi.dsi:fastutil:8.2.1',
+        'org.apache.commons:commons-lang3:3.5',
+        'net.sf.jopt-simple:jopt-simple:5.0.3',
+        'io.netty:netty-all:4.1.25.Final',
+        'com.mojang:brigadier:1.0.17',
+        'com.mojang:datafixerupper:4.0.26',
+    ]
+    libs.each { compileOnly it; shimLibs it }
+    // Java 8 API backport; renamed java8.* -> bakecraft.shim.* by shimJars.
+    shimLibs 'net.sourceforge.streamsupport:streamsupport:1.7.4'
+    runtimeOnly files("$buildDir/shimmed-libs/bakecraft-shimmed.jar").builtBy('shimJars')
 }
+
+task shimJars {
+    inputs.files configurations.shimLibs
+    outputs.file "$buildDir/shimmed-libs/bakecraft-shimmed.jar"
+    outputs.upToDateWhen { false }
+    doLast {
+        File outFile = file("$buildDir/shimmed-libs/bakecraft-shimmed.jar")
+        outFile.parentFile.mkdirs()
+        Set<String> seen = new HashSet<String>()
+        int classes = 0
+        int skipped = 0
+        ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(outFile))
+        try {
+            configurations.shimLibs.files.sort { it.name }.each { jar ->
+                ZipFile zf = new ZipFile(jar)
+                try {
+                    zf.entries().each { entry ->
+                        String name = entry.name
+                        if (entry.isDirectory()) return
+                        if (name == 'module-info.class') return
+                        if (name.startsWith('META-INF/versions/')) return
+                        if (name.startsWith('META-INF/') &&
+                                (name.endsWith('.SF') || name.endsWith('.DSA') ||
+                                 name.endsWith('.RSA'))) return
+                        byte[] bytes = zf.getInputStream(entry).bytes
+                        String outName = name
+                        if (name.endsWith('.class')) {
+                            outName = ShimRemapper.mapName(
+                                name.substring(0, name.length() - 6)) + '.class'
+                            bytes = ShimTool.remap(bytes)
+                        }
+                        if (!seen.add(outName)) { skipped++; return }
+                        zos.putNextEntry(new ZipEntry(outName))
+                        zos.write(bytes)
+                        zos.closeEntry()
+                        if (outName.endsWith('.class')) classes++
+                    }
+                } finally {
+                    zf.close()
+                }
+            }
+        } finally {
+            zos.close()
+        }
+        println "shimJars: ${classes} classes remapped into ${outFile.name} (${skipped} duplicates skipped)"
+    }
+}
+
+task remapMainClasses {
+    dependsOn compileJava
+    outputs.upToDateWhen { false }
+    doLast {
+        int count = 0
+        sourceSets.main.output.classesDirs.files.each { dir ->
+            if (!dir.exists()) return
+            fileTree(dir: dir, include: '**/*.class').each { f ->
+                f.bytes = ShimTool.remap(f.bytes)
+                count++
+            }
+        }
+        println "remapMainClasses: ${count} own classes remapped to bakecraft.shim"
+    }
+}
+
 robovm { archs = 'arm64'; iosSkipSigning = true }
-[robovmInstall, robovmArchive, createIPA].each { it.dependsOn build }
+[robovmInstall, robovmArchive, createIPA].each {
+    it.dependsOn build
+    it.dependsOn shimJars
+    it.dependsOn remapMainClasses
+}
+jar.dependsOn remapMainClasses

@@ -20,6 +20,14 @@ import com.mojang.datafixers.schemas.Schema;
 import java.io.File;
 import java.io.FileWriter;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 public class Main extends UIApplicationDelegateAdapter {
     private UIWindow window;
@@ -73,6 +81,26 @@ public class Main extends UIApplicationDelegateAdapter {
         b.addSchema(2586, Schema::new);
         Object fixer = b.build(java.util.concurrent.Executors.newSingleThreadExecutor());
         sb.append("dfu built=").append(fixer != null).append('\n');
+        // Java 8 shim layer (bakecraft.shim): Predicate/Function/Optional/
+        // Stream plus Map/Collection/String default methods, all remapped
+        // at build time because the MobiVM runtime lacks them.
+        Predicate<String> longName = s -> s.length() > 3;
+        Function<String, Integer> len = s -> s.length();
+        Optional<String> opt = Optional.of("ruby").filter(longName).map(s -> s + "!");
+        List<String> filtered = Stream.of("stone", "dirt", "grass_block")
+            .filter(longName).collect(Collectors.toList());
+        Map<String, Integer> counts = new HashMap<String, Integer>();
+        counts.put("stone", 3);
+        int dirtDefault = counts.getOrDefault("dirt", 7);
+        counts.computeIfAbsent("dirt", k -> k.length());
+        int totalLen = filtered.stream().mapToInt(s -> len.apply(s)).sum();
+        sb.append("shim pred=").append(longName.test("stone"))
+          .append(" opt=").append(opt.orElse("none"))
+          .append(" stream=").append(filtered)
+          .append(" len=").append(totalLen)
+          .append(" joined=").append(String.join(",", filtered))
+          .append(" map=").append(dirtDefault).append('/').append(counts.get("dirt"))
+          .append('\n');
         return sb.toString();
     }
 

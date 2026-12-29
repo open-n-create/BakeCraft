@@ -46,3 +46,31 @@ subset compiles and runs; it does not prove the game.
 - MobiVM runtime lacks java.util.function / java.util.stream /
   Optional (phantom class warnings). Brigadier/DataFixerUpper use
   them, so a shim layer is required before vanilla code.
+  Brandon's XR run confirmed it: NoClassDefFoundError
+  java.util.function.Predicate.
+
+## Java 8 shim layer (2026-12-28, XR retest pending)
+
+Android-desugar style, done at build time in step2/build.gradle:
+
+- streamsupport 1.7.4 (Java 8 API backport) is bytecode-renamed
+  java8.* -> bakecraft.shim.* (function, stream, Optional,
+  Spliterator, CompletableFuture, ForkJoin, ...).
+- Every library jar and our own classes are ASM-remapped so
+  java.util.function / stream / Optional / Spliterator references
+  point at bakecraft.shim.*. Original jars never reach RoboVM;
+  only the remapped fat jar does.
+- Calls to Java 8 default/static methods on JDK classes
+  (Map.getOrDefault/computeIfAbsent/..., Collection.stream,
+  Iterable.forEach, List.sort/replaceAll, Comparator.comparing/
+  thenComparing, Map.Entry.comparingBy*, String.join,
+  Arrays.stream/setAll/parallelSort, Objects.isNull/nonNull,
+  Integer/Long/Double.sum, Math.addExact/floorDiv, ...) are
+  rewritten to static helpers (bakecraft.shim.Maps / Comparators /
+  Objects from streamsupport, plus hand-written bakecraft.shim.Java8).
+- Main exercises the shim on screen (Predicate, Optional, Stream
+  collect, Collection.stream, String.join, Map defaults) so the XR
+  run proves the shim, not just class loading.
+- Not shimmed: java.time (needs a ThreeTen-style backport if vanilla
+  code reaches it), java.util.Base64, CharSequence.chars/codePoints.
+- CI green alone is not proof; Brandon's XR run is.
