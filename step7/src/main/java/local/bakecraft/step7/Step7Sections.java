@@ -491,7 +491,7 @@ public final class Step7Sections {
         // an overlay is up. Without this the real TitleScreen
         // renders but Singleplayer taps do nothing (desktop
         // round 8: tap -> TitleScreen).
-        for (int i = 0; i < 1000 && minecraft.pollTask(); i++) {}
+        minecraft.runAllTasks();
         long nowMs = System.currentTimeMillis();
         if (nowMs - lastScreenTickMs >= 50L) {
             lastScreenTickMs = nowMs;
