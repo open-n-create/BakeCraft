@@ -18,9 +18,27 @@ public final class DesktopMain {
         VanillaSections.runAll(progress);
         TitleSections.runAll(progress);
         Step7Sections.runAll(progress);
-        Step7Sections.renderPanorama(427, 240, 1.0);
-        TitleSections.renderTitle(427, 240);
-        Step7Sections.renderText(427, 240, 1.0);
+        // Stage prints: round 8 first CI run died silently after
+        // CONSTRUCTED screen=TitleScreen with exit 1 and no trace;
+        // name the stage instead of guessing.
+        try {
+            System.out.println("desktop stage renderPanorama");
+            System.out.flush();
+            Step7Sections.renderPanorama(427, 240, 1.0);
+            System.out.println("desktop stage renderTitle");
+            System.out.flush();
+            TitleSections.renderTitle(427, 240);
+            System.out.println("desktop stage renderText");
+            System.out.flush();
+            Step7Sections.renderText(427, 240, 1.0);
+            System.out.println("desktop stage fake title done");
+            System.out.flush();
+        } catch (Throwable t) {
+            System.out.println("FAIL desktop fake title stage");
+            t.printStackTrace(System.out);
+            System.out.flush();
+            System.exit(1);
+        }
         System.out.println("title renderTitle desktop drawCalls=" + org.lwjgl.opengl.GL11.drawCallCount());
         String diag = org.lwjgl.opengl.GL11.ffDiag();
         System.out.println("title renderTitle desktop " + diag);

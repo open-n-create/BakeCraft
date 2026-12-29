@@ -1717,6 +1717,7 @@ task runVanillaDesktop(type: JavaExec) {
     classpath = files(sourceSets.main.output.classesDirs.files) +
                 files("$buildDir/shimmed-libs/bakecraft-shimmed.jar")
     main = 'local.bakecraft.step7.DesktopMain'
+    maxHeapSize = '2g'
 }
 
 
