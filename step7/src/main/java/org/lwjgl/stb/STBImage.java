@@ -66,6 +66,13 @@ public final class STBImage {
         return stbi_load_from_memory(data, x, y, channelsInFile,
                 desiredChannels);
     }
+    public static ByteBuffer stbi_load_from_callbacks(
+            STBIIOCallbacks callbacks, long user,
+            IntBuffer x, IntBuffer y, IntBuffer channelsInFile,
+            int desiredChannels) {
+        return stbi_load_from_callbacks(callbacks.readCallback, user,
+                x, y, channelsInFile, desiredChannels);
+    }
     public static String stbi_failure_reason() { return failure; }
     public static void stbi_image_free(ByteBuffer image) {}
     public static void nstbi_image_free(long image) {}
