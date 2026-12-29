@@ -21,6 +21,14 @@ import java.util.Map;
 import java.util.Set;
 public abstract class FileSystemProvider {
     protected FileSystemProvider() {}
+    public static java.util.List<FileSystemProvider> installedProviders() {
+        return java.util.Collections.emptyList();
+    }
+    public FileSystem newFileSystem(Path path, Map<String, ?> env)
+            throws IOException {
+        throw new UnsupportedOperationException(
+                "newFileSystem not implemented in BakeCraft nio.file");
+    }
     public abstract String getScheme();
     public abstract FileSystem newFileSystem(URI uri, Map<String, ?> env) throws IOException;
     public abstract FileSystem getFileSystem(URI uri);

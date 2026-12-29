@@ -559,6 +559,11 @@ class ShimRemapper extends Remapper {
             // audited from the fat jar (Duration/Instant/LocalDate/
             // LocalDateTime/ZonedDateTime/ChronoField/formatter).
             'java/time/'             : 'bakecraft/shim/time/',
+            // RoboVM java.lang.invoke is empty stubs (lookup() missing,
+            // XR Step 6). Remap onto bakecraft.shim.invoke; the
+            // signature-polymorphic invoke/invokeExact call sites are
+            // rewritten to typed helpers in RewriteMethodVisitor.
+            'java/lang/invoke/'      : 'bakecraft/shim/invoke/',
             // RoboVM's runtime bundles an old Android httpclient under
             // org.apache.http.* and it shadows vanilla's 4.3.3 classes
             // (XR: URLEncodedUtils.encPath NoSuchMethod). Rename ours.
@@ -837,6 +842,29 @@ class RewriteMethodVisitor extends MethodVisitor {
                         '(Ljava/util/Locale;)Ljava/util/Locale;']
             }
         }
+        // MethodHandle.invoke/invokeExact are signature-polymorphic:
+        // each call site carries its own descriptor, which no source
+        // class can declare. Rewrite to the typed helper in
+        // bakecraft.shim.invoke.Invoke matching that descriptor
+        // (audit list Step 6 round 2; add helpers as audit grows).
+        if (owner == 'java/lang/invoke/MethodHandle' &&
+                (name == 'invoke' || name == 'invokeExact')) {
+            def helpers = [
+                'invokeExact()I' : 'invokeExact_I',
+                'invokeExact()Z' : 'invokeExact_Z',
+                'invoke(J)V'     : 'invoke_J_V',
+                'invoke(J)Ljava/util/Date;' : 'invoke_J_Date',
+                'invoke()Lorg/apache/logging/log4j/util/StringMap;' :
+                    'invoke_StringMap',
+                'invoke(I)Lorg/apache/logging/log4j/util/StringMap;' :
+                    'invoke_I_StringMap',
+            ]
+            String helper = helpers[name + desc]
+            if (helper != null) {
+                return ['bakecraft/shim/invoke/Invoke', helper,
+                        '(Ljava/lang/invoke/MethodHandle;' + desc.substring(1)]
+            }
+        }
         // Date.from(Instant): owner is java.util.Date but the
         // descriptor mentions java.time, so the remap breaks the JDK
         // method match (desktop pre-flight NoSuchMethodError in
@@ -906,6 +934,7 @@ class RewriteMethodVisitor extends MethodVisitor {
             'java.util.function.'    : 'bakecraft.shim.function.',
             'java.util.stream.'      : 'bakecraft.shim.stream.',
             'java.time.'             : 'bakecraft.shim.time.',
+            'java.lang.invoke.'      : 'bakecraft.shim.invoke.',
             'org.apache.http.'       : 'bakecraft.http.',
             'org.apache.commons.codec.'   : 'bakecraft.codec.',
             'org.apache.commons.logging.' : 'bakecraft.logging.',
@@ -922,6 +951,7 @@ class RewriteMethodVisitor extends MethodVisitor {
             'java/util/function/'    : 'bakecraft/shim/function/',
             'java/util/stream/'      : 'bakecraft/shim/stream/',
             'java/time/'             : 'bakecraft/shim/time/',
+            'java/lang/invoke/'      : 'bakecraft/shim/invoke/',
             'org/apache/http/'       : 'bakecraft/http/',
             // Same shadow trap (verified in robovm-rt 2.3.24 jar): the
             // runtime bundles old Android commons-codec (Hex has no

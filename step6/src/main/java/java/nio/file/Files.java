@@ -606,4 +606,80 @@ public final class Files {
         }
         return visitor.postVisitDirectory(path, failure);
     }
+
+    public static java.nio.channels.SeekableByteChannel newByteChannel(
+            Path path, Set<? extends OpenOption> options,
+            FileAttribute<?>... attrs) throws IOException {
+        OpenOption[] opts = options == null ? new OpenOption[0]
+                : options.toArray(new OpenOption[options.size()]);
+        return newByteChannel(path, opts);
+    }
+
+    public static java.nio.channels.SeekableByteChannel newByteChannel(
+            Path path, OpenOption... options) throws IOException {
+        final java.io.RandomAccessFile raf;
+        boolean write = has(options, StandardOpenOption.WRITE)
+                || has(options, StandardOpenOption.APPEND)
+                || has(options, StandardOpenOption.CREATE)
+                || has(options, StandardOpenOption.CREATE_NEW)
+                || has(options, StandardOpenOption.TRUNCATE_EXISTING);
+        File f = file(path);
+        if (has(options, StandardOpenOption.CREATE_NEW) && f.exists()) {
+            throw new FileAlreadyExistsException(path.toString());
+        }
+        if (!f.exists() && !has(options, StandardOpenOption.CREATE)
+                && !has(options, StandardOpenOption.CREATE_NEW)) {
+            throw new NoSuchFileException(path.toString());
+        }
+        raf = new java.io.RandomAccessFile(f, write ? "rw" : "r");
+        if (has(options, StandardOpenOption.TRUNCATE_EXISTING)) raf.setLength(0);
+        if (has(options, StandardOpenOption.APPEND)) raf.seek(raf.length());
+        return new java.nio.channels.SeekableByteChannel() {
+            private boolean open = true;
+            public int read(java.nio.ByteBuffer dst) throws IOException {
+                if (dst.hasArray()) {
+                    int n = raf.read(dst.array(),
+                            dst.arrayOffset() + dst.position(), dst.remaining());
+                    if (n > 0) dst.position(dst.position() + n);
+                    return n;
+                }
+                byte[] tmp = new byte[dst.remaining()];
+                int n = raf.read(tmp);
+                if (n > 0) dst.put(tmp, 0, n);
+                return n;
+            }
+            public int write(java.nio.ByteBuffer src) throws IOException {
+                int n = src.remaining();
+                if (src.hasArray()) {
+                    raf.write(src.array(),
+                            src.arrayOffset() + src.position(), n);
+                    src.position(src.position() + n);
+                } else {
+                    byte[] tmp = new byte[n];
+                    src.get(tmp);
+                    raf.write(tmp);
+                }
+                return n;
+            }
+            public long position() throws IOException {
+                return raf.getFilePointer();
+            }
+            public java.nio.channels.SeekableByteChannel position(long newPosition)
+                    throws IOException {
+                raf.seek(newPosition);
+                return this;
+            }
+            public long size() throws IOException { return raf.length(); }
+            public java.nio.channels.SeekableByteChannel truncate(long size)
+                    throws IOException {
+                if (size < raf.length()) raf.setLength(size);
+                return this;
+            }
+            public boolean isOpen() { return open; }
+            public void close() throws IOException {
+                open = false;
+                raf.close();
+            }
+        };
+    }
 }

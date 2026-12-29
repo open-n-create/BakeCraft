@@ -13,25 +13,41 @@ package java.nio.file;
  */
 public class DirectoryIteratorException extends java.util.ConcurrentModificationException {
     private static final long serialVersionUID = 1L;
+    private final java.io.IOException ioCause;
+
+    public DirectoryIteratorException(java.io.IOException cause) {
+        super(cause == null ? null : cause.toString());
+        ioCause = cause;
+        if (cause != null) initCause(cause);
+    }
+
+    @Override
+    public java.io.IOException getCause() { return ioCause; }
 
     public DirectoryIteratorException() {
         super();
+        ioCause = null;
     }
 
     public DirectoryIteratorException(String message) {
         super(message);
+        ioCause = null;
     }
 
     public DirectoryIteratorException(String message, Throwable cause) {
         super(message);
-        initCause(cause);
+        ioCause = cause instanceof java.io.IOException
+                ? (java.io.IOException) cause : null;
+        if (cause != null) initCause(cause);
     }
 
     public DirectoryIteratorException(String message, String detail) {
         super(message);
+        ioCause = null;
     }
 
     public DirectoryIteratorException(String file, String other, String reason) {
         super(reason);
+        ioCause = null;
     }
 }
