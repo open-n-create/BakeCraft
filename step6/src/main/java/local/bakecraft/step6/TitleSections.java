@@ -26,6 +26,7 @@ import net.minecraft.client.gui.screens.TitleScreen;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
+import org.lwjgl.opengl.GL30;
 
 /**
  * BakeCraft Step 6: title-screen path.
@@ -206,8 +207,10 @@ public final class TitleSections {
                 builder.vertex(0, 0, 0).uv(0, 0).color(255, 255, 255, 255).endVertex();
                 builder.end();
                 BufferUploader.end(builder);
+                // ffDiag carries expanded v0/uv0: desktop must show
+                // v0=0.0,20.0,0.0 uv0=0.0,1.0 or endian read is broken.
                 return "title bufferbuilder quad draws=" + (GL11.drawCallCount() - before)
-                        + " verts=" + GL11.vertexCount();
+                        + " verts=" + GL11.vertexCount() + " " + GL11.ffDiag();
             }
         });
         section(p, "title-fbo", new Section() {
@@ -215,10 +218,16 @@ public final class TitleSections {
                 RenderTarget target = null;
                 try {
                     target = new RenderTarget(256, 256, true, false);
+                    // Constructor ends unbindWrite() -> framebuffer 0,
+                    // which is UNDEFINED on iOS (status 0x8219 round 3).
+                    // Bind the target before checking its status.
+                    target.bindWrite(false);
                     int status = GlStateManager.glCheckFramebufferStatus(0x8D40);
+                    target.unbindWrite();
                     return "title fbo RenderTarget 256x256 status=0x" + Integer.toHexString(status)
                             + " colorTex=" + target.getColorTextureId()
-                            + " depthTex=" + target.getDepthTextureId();
+                            + " depthTex=" + target.getDepthTextureId()
+                            + " defaultFbo=" + GL30.defaultFramebuffer();
                 } finally {
                     // Never leave the RenderTarget FBO bound: round 2's
                     // constructor threw in checkStatus, so destroyBuffers

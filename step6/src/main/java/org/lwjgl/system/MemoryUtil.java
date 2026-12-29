@@ -84,17 +84,29 @@ public final class MemoryUtil {
         ByteBuffer b = resolve(address);
         return b == null ? 0 : b.get(resolveOffset(address));
     }
+    // Little-endian manual assembly: buffer order flag is not reliable
+    // for vanilla-allocated buffers on RoboVM (see GL11.readComponent).
     public static int memGetInt(long address) {
         ByteBuffer b = resolve(address);
-        return b == null ? 0 : b.getInt(resolveOffset(address));
+        if (b == null) return 0;
+        int o = resolveOffset(address);
+        return (b.get(o) & 0xFF) | ((b.get(o + 1) & 0xFF) << 8)
+                | ((b.get(o + 2) & 0xFF) << 16) | ((b.get(o + 3) & 0xFF) << 24);
     }
     public static long memGetLong(long address) {
         ByteBuffer b = resolve(address);
-        return b == null ? 0L : b.getLong(resolveOffset(address));
+        if (b == null) return 0L;
+        int o = resolveOffset(address);
+        long lo = memGetInt(address) & 0xffffffffL;
+        long hi = memGetInt(address + 4) & 0xffffffffL;
+        return lo | (hi << 32);
     }
     public static void memPutInt(long address, int value) {
         ByteBuffer b = resolve(address);
-        if (b != null) b.putInt(resolveOffset(address), value);
+        if (b == null) return;
+        int o = resolveOffset(address);
+        b.put(o, (byte) value); b.put(o + 1, (byte) (value >>> 8));
+        b.put(o + 2, (byte) (value >>> 16)); b.put(o + 3, (byte) (value >>> 24));
     }
     public static void memPutByte(long address, byte value) {
         ByteBuffer b = resolve(address);

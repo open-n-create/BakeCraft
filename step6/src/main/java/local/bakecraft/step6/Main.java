@@ -4,6 +4,7 @@ import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL30;
 
 import org.robovm.apple.coregraphics.CGPoint;
 import org.robovm.apple.coregraphics.CGRect;
@@ -269,6 +270,7 @@ public class Main extends UIApplicationDelegateAdapter {
             return;
         }
         GLFW.attach(w, h);
+        GL30.captureDefaultFramebuffer();
         if (sectionsDone && !titleDone) {
             titleDone = true;
             try {
@@ -326,6 +328,7 @@ public class Main extends UIApplicationDelegateAdapter {
         stage = "drawArrays";
         if (titleDone) {
             // Title path replaces the chunk: vanilla GuiComponent layout.
+            GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0); // -> GLKView default
             GL11.glClearColor(0.1f, 0.1f, 0.1f, 1f);
             GL11.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
             // Direct state reset, bypassing GlStateManager's cache:
@@ -343,6 +346,7 @@ public class Main extends UIApplicationDelegateAdapter {
                 titleDiagLogged = true;
                 synchronized (results) {
                     results.append("title first-frame ").append(GL11.ffDiag())
+                           .append(" defaultFbo=").append(GL30.defaultFramebuffer())
                            .append(" glErr=0x").append(Integer.toHexString(GL11.glGetError()))
                            .append("\n");
                 }

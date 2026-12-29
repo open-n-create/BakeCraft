@@ -129,3 +129,17 @@ invisible (uniform clear grey 0x1a below the overlay, glErr=0).
   moved to the bottom strip so it no longer covers logo/buttons.
   Desktop pre-flight now expands FF vertices and prints the same
   diagnostic, so vertex/MVP values are evidence before the XR run.
+
+Round 3 verdict from Brandon's copied log: FBO status 0x8219
+(GL_FRAMEBUFFER_UNDEFINED, not incomplete — depth fix worked),
+title black, FF diag v0=7.6861E-41,6.1078E-41 glErr=0x506.
+- **Default FBO**: constructor unbindWrite() binds 0; on iOS/GLKView
+  drawable FBO is nonzero and 0 undefined, so title draws hit
+  GL_INVALID_FRAMEBUFFER_OPERATION. GL30 captures GLKView default
+  FBO (GL_FRAMEBUFFER_BINDING at render start) and translates
+  bind(0) to it; FBO section bindWrite() before status check.
+- **Endian**: v0 garbage is exactly 107.0/340.0 LE bytes read BE.
+  BufferBuilder writes LE; RoboVM getFloat honours buffer order
+  (BE for vanilla-allocated). GL11.readComponent and
+  MemoryUtil.memGetInt/Long/PutInt now assemble LE from raw bytes.
+  Bufferbuilder section logs ffDiag so desktop shows v0/uv0.

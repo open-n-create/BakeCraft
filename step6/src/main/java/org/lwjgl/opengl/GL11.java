@@ -389,16 +389,31 @@ public final class GL11 {
         if (type == GL_DOUBLE) return 8;
         return 1;
     }
+    // BufferBuilder writes little-endian (native order on x86/arm64).
+    // RoboVM ByteBuffer getFloat/getInt honour the buffer's order flag,
+    // which is big-endian for buffers vanilla allocated itself, so the
+    // XR diag read 107.0f as 7.6861E-41. Assemble LE from raw bytes,
+    // independent of buf.order().
+    private static int leShort(ByteBuffer buf, int o) {
+        return (buf.get(o) & 0xFF) | ((buf.get(o + 1) & 0xFF) << 8);
+    }
+    private static int leInt(ByteBuffer buf, int o) {
+        return (buf.get(o) & 0xFF) | ((buf.get(o + 1) & 0xFF) << 8)
+                | ((buf.get(o + 2) & 0xFF) << 16) | ((buf.get(o + 3) & 0xFF) << 24);
+    }
+    private static long leLong(ByteBuffer buf, int o) {
+        return (leInt(buf, o) & 0xffffffffL) | ((long) leInt(buf, o + 4) << 32);
+    }
     private static float readComponent(ByteBuffer buf, int offset, int type) {
         if (offset < 0 || offset + typeSize(type) > buf.capacity()) return 0f;
-        if (type == GL_FLOAT) return buf.getFloat(offset);
+        if (type == GL_FLOAT) return Float.intBitsToFloat(leInt(buf, offset));
         if (type == GL_UNSIGNED_BYTE) return (buf.get(offset) & 0xFF) / 255f;
         if (type == GL_BYTE) return buf.get(offset) / 127f;
-        if (type == GL_SHORT) return buf.getShort(offset);
-        if (type == GL_UNSIGNED_SHORT) return buf.getShort(offset) & 0xFFFF;
-        if (type == GL_INT) return buf.getInt(offset);
-        if (type == GL_UNSIGNED_INT) return buf.getInt(offset) & 0xffffffffL;
-        if (type == GL_DOUBLE) return (float) buf.getDouble(offset);
+        if (type == GL_SHORT) return (short) leShort(buf, offset);
+        if (type == GL_UNSIGNED_SHORT) return leShort(buf, offset) & 0xFFFF;
+        if (type == GL_INT) return leInt(buf, offset);
+        if (type == GL_UNSIGNED_INT) return leInt(buf, offset) & 0xffffffffL;
+        if (type == GL_DOUBLE) return (float) Double.longBitsToDouble(leLong(buf, offset));
         return buf.get(offset) & 0xFF;
     }
     private static void readVertex(PointerState p, int index, float[] out, int outOff, int comps, float[] fallback) {
