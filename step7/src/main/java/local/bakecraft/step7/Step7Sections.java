@@ -328,8 +328,43 @@ public final class Step7Sections {
                     return out + " setScreen(TitleScreen) stopped at:\n"
                             + VanillaSections.trace(t).trim();
                 }
+                // Bypass the initial resource reload overlay:
+                // full reload (atlas stitching + models + DFU via
+                // shim streams) OOMs desktop at 6g heap and would
+                // kill the 3GB XR; TitleScreen/SelectWorld only
+                // need font/widgets/panorama, which load on demand
+                // from the baked assets. Cancel the reload future
+                // if reachable so background workers stop, then
+                // clear the overlay so taps land. World join will
+                // need reload solved properly - named, not hidden.
+                String overlayState = "none";
+                if (mc.getOverlay() != null) {
+                    overlayState = mc.getOverlay().getClass()
+                            .getSimpleName() + "-bypassed";
+                    try {
+                        java.lang.reflect.Field[] fields =
+                                mc.getOverlay().getClass()
+                                        .getDeclaredFields();
+                        for (java.lang.reflect.Field f : fields) {
+                            if (java.util.concurrent.Future.class
+                                    .isAssignableFrom(f.getType())) {
+                                f.setAccessible(true);
+                                Object future = f.get(mc.getOverlay());
+                                if (future != null) {
+                                    ((java.util.concurrent.Future) future)
+                                            .cancel(true);
+                                    overlayState += "+reload-cancelled";
+                                }
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                        overlayState += "+cancel-failed";
+                    }
+                    mc.setOverlay(null);
+                }
                 lastScreenName = screenName();
-                return out + " screen=" + lastScreenName
+                return out + " overlayState=" + overlayState
+                        + " screen=" + lastScreenName
                         + " gui=" + mc.getWindow().getGuiScaledWidth()
                         + "x" + mc.getWindow().getGuiScaledHeight()
                         + " scale=" + mc.getWindow().getGuiScale()
