@@ -53,7 +53,7 @@ public final class Java8 {
             String line;
             while ((line = reader.readLine()) != null) out.add(line);
         } catch (java.io.IOException e) {
-            throw new java.io.UncheckedIOException(e);
+            throw new RuntimeException(e); // UncheckedIOException is Java 8, absent on RoboVM
         }
         return Stream.of(out.toArray(new String[0]));
     }

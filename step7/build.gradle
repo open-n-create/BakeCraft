@@ -901,6 +901,14 @@ class RewriteMethodVisitor extends MethodVisitor {
             return ['bakecraft/shim/Java8', 'lines',
                     '(Ljava/io/BufferedReader;)Ljava/util/stream/Stream;']
         }
+        // Stream-returning Files methods: desktop JDK shadows our
+        // java.nio.file.Files, so the shim-Stream descriptor does
+        // not match the JDK method (FontManager reload ->
+        // Files.walk NoSuchMethodError). Route to NioFiles.
+        if (owner == 'java/nio/file/Files' &&
+                ['walk', 'list', 'lines', 'find'].contains(name)) {
+            return ['bakecraft/shim/NioFiles', name, desc]
+        }
         if (owner == 'java/util/Date' && name == 'from' &&
                 desc == '(Ljava/time/Instant;)Ljava/util/Date;') {
             return ['bakecraft/shim/time/Instants', 'dateFrom', desc]
