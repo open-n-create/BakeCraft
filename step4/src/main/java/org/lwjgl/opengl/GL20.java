@@ -51,7 +51,7 @@ public final class GL20 {
     public static void glShaderSource(int shader, CharSequence source) {
         BytePtr str = BytePtr.toBytePtrAsciiZ(source.toString());
         BytePtr.BytePtrPtr arr = Struct.allocate(BytePtr.BytePtrPtr.class, 1);
-        arr.setValue(str);
+        arr.setValue(str.getHandle());
         nglShaderSource(shader, 1, arr.getHandle(), 0L);
     }
 
@@ -100,7 +100,8 @@ public final class GL20 {
     }
 
     public static void glUniformMatrix4fv(int location, boolean transpose, float[] value) {
-        FloatPtr ptr = new FloatPtr(value);
+        FloatPtr ptr = Struct.allocate(FloatPtr.class, value.length);
+        ptr.asFloatBuffer(value.length).put(value);
         nglUniformMatrix4fv(location, 1, transpose, ptr.getHandle());
     }
 }

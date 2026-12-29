@@ -79,7 +79,7 @@ public class Main extends UIApplicationDelegateAdapter {
         }
         @Override
         public void touchesBegan(NSSet<UITouch> touches, UIEvent event) {
-            UITouch t = touches.anyObject();
+            UITouch t = touches.isEmpty() ? null : touches.iterator().next();
             if (t != null && owner != null) {
                 CGPoint p = t.getLocationInView(this);
                 owner.dragging = true;
@@ -89,7 +89,7 @@ public class Main extends UIApplicationDelegateAdapter {
         }
         @Override
         public void touchesMoved(NSSet<UITouch> touches, UIEvent event) {
-            UITouch t = touches.anyObject();
+            UITouch t = touches.isEmpty() ? null : touches.iterator().next();
             if (t != null && owner != null && owner.dragging) {
                 CGPoint p = t.getLocationInView(this);
                 owner.yaw += (float) ((p.getX() - owner.lastTouchX) * 0.45);

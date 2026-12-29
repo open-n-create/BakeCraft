@@ -3,6 +3,7 @@ package org.lwjgl.opengl;
 import org.robovm.rt.bro.annotation.Bridge;
 import org.robovm.rt.bro.annotation.Library;
 import org.robovm.rt.bro.annotation.Pointer;
+import org.robovm.rt.bro.Struct;
 import org.robovm.rt.bro.ptr.FloatPtr;
 import org.robovm.rt.bro.ptr.IntPtr;
 
@@ -31,12 +32,14 @@ public final class GL15 {
 
     /** LWJGL takes a FloatBuffer; the shim takes float[] (documented gap). */
     public static void glBufferData(int target, float[] data, int usage) {
-        FloatPtr ptr = new FloatPtr(data);
+        FloatPtr ptr = Struct.allocate(FloatPtr.class, data.length);
+        ptr.asFloatBuffer(data.length).put(data);
         nglBufferData(target, (long) data.length * 4L, ptr.getHandle(), usage);
     }
 
     public static void glBufferData(int target, int[] data, int usage) {
-        IntPtr ptr = new IntPtr(data);
+        IntPtr ptr = Struct.allocate(IntPtr.class, data.length);
+        ptr.asIntBuffer(data.length).put(data);
         nglBufferData(target, (long) data.length * 4L, ptr.getHandle(), usage);
     }
 
@@ -45,7 +48,8 @@ public final class GL15 {
     }
 
     public static void glBufferSubData(int target, long offset, float[] data) {
-        FloatPtr ptr = new FloatPtr(data);
+        FloatPtr ptr = Struct.allocate(FloatPtr.class, data.length);
+        ptr.asFloatBuffer(data.length).put(data);
         nglBufferSubData(target, offset, (long) data.length * 4L, ptr.getHandle());
     }
 

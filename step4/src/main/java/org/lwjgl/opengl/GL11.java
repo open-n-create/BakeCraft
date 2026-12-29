@@ -5,6 +5,7 @@ import org.robovm.rt.bro.annotation.Bridge;
 import org.robovm.rt.bro.annotation.Library;
 import org.robovm.rt.bro.annotation.Pointer;
 import org.robovm.rt.bro.ptr.BytePtr;
+import org.robovm.rt.bro.Struct;
 import org.robovm.rt.bro.ptr.IntPtr;
 
 /**
@@ -67,7 +68,11 @@ public final class GL11 {
 
     public static void glTexImage2D(int target, int level, int internalformat, int width, int height,
                                     int border, int format, int type, byte[] pixels) {
-        BytePtr ptr = pixels == null ? null : new BytePtr(pixels);
+        BytePtr ptr = null;
+        if (pixels != null) {
+            ptr = Struct.allocate(BytePtr.class, pixels.length);
+            ptr.asByteBuffer(pixels.length).put(pixels);
+        }
         nglTexImage2D(target, level, internalformat, width, height, border, format, type,
                 ptr == null ? 0L : ptr.getHandle());
     }
