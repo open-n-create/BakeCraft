@@ -1,0 +1,42 @@
+name: BakeCraft Step 3 MobiVM
+on:
+  push:
+    paths: ['step3/**', '.github/workflows/step3-mobivm.yml', 'STEP3_NOTES.md']
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '7.6.4' }
+      - name: AOT compile Step 3
+        working-directory: step3
+        run: |
+          set -o pipefail
+          gradle --no-daemon robovmInstall 2>&1 | tee build.log
+      - name: Package unsigned IPA
+        run: |
+          set -e
+          ls step3/build/robovm
+          mkdir -p Payload/BakeCraftStep3.app
+          cp -R step3/build/robovm/. Payload/BakeCraftStep3.app/
+          ls -la Payload/BakeCraftStep3.app
+          file Payload/BakeCraftStep3.app/BakeCraftStep3
+          zip -qry BakeCraftStep3-unsigned.ipa Payload
+          shasum -a 256 BakeCraftStep3-unsigned.ipa | tee sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BakeCraftStep3-unsigned-ipa
+          path: |
+            BakeCraftStep3-unsigned.ipa
+            sha256.txt
+            step3/build.log
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: step3-build-log
+          path: step3/build.log

@@ -1,0 +1,30 @@
+<config>
+  <executableName>BakeCraftStep3</executableName>
+  <mainClass>local.bakecraft.step3.Main</mainClass>
+  <os>ios</os>
+  <arch>arm64</arch>
+  <target>ios</target>
+  <iosInfoPList>Info.plist.xml</iosInfoPList>
+  <resources>
+    <resource>
+      <directory>resources</directory>
+    </resource>
+  </resources>
+  <frameworks>
+    <framework>UIKit</framework>
+    <framework>Foundation</framework>
+    <framework>CoreGraphics</framework>
+  </frameworks>
+  <libs>
+    <lib>z</lib>
+  </libs>
+  <!-- log4j-core is found by log4j-api through ServiceLoader/reflection,
+       so tree-shaking alone would strip the provider. Force-link the
+       provider entry points; their reachable graph follows. -->
+  <forceLinkClasses>
+    <pattern>org.apache.logging.log4j.core.impl.Log4jProvider</pattern>
+    <pattern>org.apache.logging.log4j.core.LoggerContext</pattern>
+    <pattern>org.apache.logging.log4j.core.config.DefaultConfiguration</pattern>
+    <pattern>org.apache.logging.log4j.core.config.Configurator</pattern>
+  </forceLinkClasses>
+</config>
