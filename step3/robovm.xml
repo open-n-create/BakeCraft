@@ -28,6 +28,12 @@
     <pattern>org.apache.logging.log4j.core.config.Configurator</pattern>
     <pattern>javax.naming.**</pattern>
     <pattern>bakecraft.logging.impl.SimpleLog</pattern>
+    <!-- LogFactory loads its factory impl by class name only
+         (bakecraft.logging.impl.LogFactoryImpl after the rename), so
+         tree-shaking stripped it: XR ClassNotFound in httpclient and
+         commons-logging sections. Force-link it; SimpleLog above is
+         the Log impl it instantiates by name too. -->
+    <pattern>bakecraft.logging.impl.LogFactoryImpl</pattern>
     <pattern>com.mojang.patchy.BlockingICFB</pattern>
     <pattern>com.mojang.patchy.BlockingICF</pattern>
     <pattern>com.mojang.patchy.BlockingDC</pattern>

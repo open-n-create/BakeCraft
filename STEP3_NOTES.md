@@ -97,3 +97,19 @@ FAIL sections; fixes:
 - icu NumberFormatServiceShim: loaded reflectively by name, stripped
   by tree-shaking. Force-linked, plus Currency/Collator shims (same
   trap, next in line).
+
+## Round 3 XR fixes (2026-12-29 screenshots)
+
+Round 2 left httpclient/commons-logging, log4j-api, log4j-core FAIL:
+
+- LogFactoryImpl ClassNotFound (httpclient + commons-logging): the
+  renamed commons-logging loads bakecraft.logging.impl.LogFactoryImpl
+  by class name only, so tree-shaking stripped it. Force-linked in
+  robovm.xml (SimpleLog already was).
+- Maps.remove NoSuchMethod (log4j-api): the shim rewrite sent every
+  Map.remove to bakecraft.shim.Maps, but remove(Object) is Java 7,
+  not a Java 8 default; only remove(Object,Object) is. Rewrite now
+  guards on descriptor.
+- SortedArrayStringMap capacity 0 (log4j-core): the ContextDataFactory
+  patch built the empty frozen map with capacity 0, which log4j
+  rejects. Now capacity 1, and createContextData(int) clamps to >= 1.
