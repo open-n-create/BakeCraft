@@ -8,7 +8,7 @@ an isolated on-screen section with stack traces on failure:
 - fastutil 8.2.1 (the Step 2 blocker, see below): Long2IntOpenHashMap
   100k entries timed against HashMap, IntArrayList,
   Object2IntOpenHashMap, LongOpenHashSet, Long2IntFunctions
-  singleton/emptyFunction, computeIfAbsent.
+  singleton/EMPTY_FUNCTION/primitive, computeIfAbsent.
 - commons-io 2.5, commons-codec 1.10, commons-compress 1.8.1
   (zip roundtrip in memory).
 - httpclient 4.3.3 / httpcore 4.3.2 / commons-logging 1.1.3

@@ -159,13 +159,22 @@ public class Main extends UIApplicationDelegateAdapter {
         // time now (see build.gradle), so this is the patch proof.
         section(sb, "fastutil-functions", new Section() { public String run() {
             Long2IntFunction single = Long2IntFunctions.singleton(7L, 42);
-            Long2IntFunction empty = Long2IntFunctions.emptyFunction();
+            Long2IntFunction empty = Long2IntFunctions.EMPTY_FUNCTION;
+            // primitive() is where fastutil's own lambda lives - the one
+            // whose generated $$Lambda class broke the Step 2 link.
+            Long2IntFunction prim = Long2IntFunctions.primitive(
+                new java.util.function.Function<Long, Integer>() {
+                    public Integer apply(Long k) {
+                        return Integer.valueOf((int) (k.longValue() + 1));
+                    }
+                });
             Long2IntOpenHashMap map = new Long2IntOpenHashMap();
             int computed = map.computeIfAbsent(99L, new LongToIntFunction() {
-                public int applyAsLong(long key) { return (int) (key * 2); }
+                public int applyAsInt(long key) { return (int) (key * 2); }
             });
             return "fastutil fn single=" + single.get(7L) + "/" + single.get(8L)
                  + " empty=" + empty.get(1L)
+                 + " primitive=" + prim.get(41L)
                  + " computeIfAbsent=" + computed + "/" + map.get(99L) + "\n";
         }});
 
