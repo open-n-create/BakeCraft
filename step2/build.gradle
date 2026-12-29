@@ -199,6 +199,54 @@ class RewriteMethodVisitor extends MethodVisitor {
         super.visitMethodInsn(opcode, owner, name, desc, isInterface)
     }
 
+    // Class.forName("java8.util.ImmutableCollections") style lookups hide in
+    // string constants, which ClassRemapper does not touch. Rename dotted
+    // and slash-form class-name strings to the shim packages too.
+    static String remapString(String s) {
+        def dotted = [
+            'java8.util.function.'   : 'bakecraft.shim.function.',
+            'java8.util.stream.'     : 'bakecraft.shim.stream.',
+            'java8.util.concurrent.' : 'bakecraft.shim.concurrent.',
+            'java8.util.'            : 'bakecraft.shim.',
+            'java8.lang.'            : 'bakecraft.shim.lang.',
+            'java.util.function.'    : 'bakecraft.shim.function.',
+            'java.util.stream.'      : 'bakecraft.shim.stream.',
+        ]
+        for (e in dotted) {
+            if (s.startsWith(e.key)) return e.value + s.substring(e.key.length())
+        }
+        def slash = [
+            'java8/util/function/'   : 'bakecraft/shim/function/',
+            'java8/util/stream/'     : 'bakecraft/shim/stream/',
+            'java8/util/concurrent/' : 'bakecraft/shim/concurrent/',
+            'java8/util/'            : 'bakecraft/shim/',
+            'java8/lang/'            : 'bakecraft/shim/lang/',
+            'java/util/function/'    : 'bakecraft/shim/function/',
+            'java/util/stream/'      : 'bakecraft/shim/stream/',
+        ]
+        for (e in slash) {
+            if (s.startsWith(e.key)) return e.value + s.substring(e.key.length())
+        }
+        def util = ['Optional', 'OptionalInt', 'OptionalLong', 'OptionalDouble',
+                    'Spliterator', 'Spliterators', 'PrimitiveIterator',
+                    'StringJoiner', 'SplittableRandom']
+        for (c in util) {
+            if (s == 'java.util.' + c || s.startsWith('java.util.' + c + '$')) {
+                return 'bakecraft.shim.' + s.substring('java.util.'.length())
+            }
+            if (s == 'java/util/' + c || s.startsWith('java/util/' + c + '$')) {
+                return 'bakecraft/shim/' + s.substring('java/util/'.length())
+            }
+        }
+        return s
+    }
+
+    @Override
+    void visitLdcInsn(Object value) {
+        if (value instanceof String) value = remapString((String) value)
+        super.visitLdcInsn(value)
+    }
+
     @Override
     void visitInvokeDynamicInsn(String name, String desc, Handle bsm, Object... args) {
         Object[] newArgs = args.collect { arg ->
@@ -305,6 +353,19 @@ task shimJars {
                                  name.endsWith('.RSA'))) return
                         byte[] bytes = zf.getInputStream(entry).bytes
                         String outName = name
+                        if (!name.endsWith('.class')) {
+                            // Service-loader files and other text resources can
+                            // name shim classes in dotted form.
+                            outName = RewriteMethodVisitor.remapString(name)
+                            String text = new String(bytes, 'UTF-8')
+                            String fixed = text
+                                .replace('java8.util.function.', 'bakecraft.shim.function.')
+                                .replace('java8.util.stream.', 'bakecraft.shim.stream.')
+                                .replace('java8.util.concurrent.', 'bakecraft.shim.concurrent.')
+                                .replace('java8.util.', 'bakecraft.shim.')
+                                .replace('java8.lang.', 'bakecraft.shim.lang.')
+                            if (fixed != text) bytes = fixed.getBytes('UTF-8')
+                        }
                         if (name.endsWith('.class')) {
                             outName = ShimRemapper.mapName(
                                 name.substring(0, name.length() - 6)) + '.class'
