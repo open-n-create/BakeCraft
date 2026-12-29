@@ -332,7 +332,9 @@ public final class Step7Sections {
                 return out + " screen=" + lastScreenName
                         + " gui=" + mc.getWindow().getGuiScaledWidth()
                         + "x" + mc.getWindow().getGuiScaledHeight()
-                        + " scale=" + mc.getWindow().getGuiScale();
+                        + " scale=" + mc.getWindow().getGuiScale()
+                        + " overlay=" + (mc.getOverlay() == null ? "none"
+                                : mc.getOverlay().getClass().getSimpleName());
             }
         });
     }
@@ -482,6 +484,14 @@ public final class Step7Sections {
                 progress.line("step7 screen -> " + now + "\n");
             }
         }
+        // Drain the client's own task queue like its run loop
+        // does: resource-reload apply stages (and the
+        // LoadingOverlay clear) are queued on Minecraft's
+        // executor, and MouseHandler ignores screen clicks while
+        // an overlay is up. Without this the real TitleScreen
+        // renders but Singleplayer taps do nothing (desktop
+        // round 8: tap -> TitleScreen).
+        for (int i = 0; i < 1000 && minecraft.pollTask(); i++) {}
         long nowMs = System.currentTimeMillis();
         if (nowMs - lastScreenTickMs >= 50L) {
             lastScreenTickMs = nowMs;
