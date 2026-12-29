@@ -110,6 +110,43 @@ public final class VanillaSections {
                  + " ide=" + SharedConstants.IS_RUNNING_IN_IDE;
         }});
 
+        // RoboVM has no java.time (XR: Duration missing in
+        // SharedConstants.<clinit> killed bootstrap). This section
+        // exercises the bakecraft.shim.time surface vanilla references;
+        // the remapper rewrites these java.time calls onto the shim,
+        // so desktop pre-flight tests the shim, not the JDK.
+        section(out, "vanilla-time-shim", new Section() { public String run() {
+            java.time.Duration tick = java.time.Duration.ofMillis(50);
+            java.time.Instant now = java.time.Instant.now();
+            java.time.LocalDate today = java.time.LocalDate.now();
+            java.time.format.DateTimeFormatter fmt =
+                new java.time.format.DateTimeFormatterBuilder()
+                    .appendValue(java.time.temporal.ChronoField.YEAR, 4, 10,
+                                 java.time.format.SignStyle.EXCEEDS_PAD)
+                    .appendLiteral('-')
+                    .appendValue(java.time.temporal.ChronoField.MONTH_OF_YEAR, 2)
+                    .appendLiteral('-')
+                    .appendValue(java.time.temporal.ChronoField.DAY_OF_MONTH, 2)
+                    .appendLiteral('_')
+                    .appendValue(java.time.temporal.ChronoField.HOUR_OF_DAY, 2)
+                    .appendLiteral('-')
+                    .appendValue(java.time.temporal.ChronoField.MINUTE_OF_HOUR, 2)
+                    .appendLiteral('-')
+                    .appendValue(java.time.temporal.ChronoField.SECOND_OF_MINUTE, 2)
+                    .toFormatter();
+            long buildMs = java.time.ZonedDateTime
+                .parse("2021-01-14T16:05:32+00:00").toInstant().toEpochMilli();
+            return "vanilla time tickNanos=" + tick.toNanos()
+                 + " secMillis=" + java.time.Duration.ofSeconds(2).toMillis()
+                 + " nowMs>0=" + (now.toEpochMilli() > 0)
+                 + " plusAfter=" + now.plusSeconds(60).isAfter(now)
+                 + " today=" + today.getYear() + "-"
+                 + today.get(java.time.temporal.ChronoField.MONTH_OF_YEAR) + "-"
+                 + today.get(java.time.temporal.ChronoField.DAY_OF_MONTH)
+                 + " stamp=" + java.time.LocalDateTime.now().format(fmt)
+                 + " buildMs=" + buildMs;
+        }});
+
         section(out, "vanilla-math", new Section() { public String run() {
             Vec3 a = new Vec3(3, 4, 0);
             Vec3 b = a.add(0, 0, 12);

@@ -89,8 +89,37 @@ asset/resource loading and input.
 Desktop pre-flight green proves the remapped+desugared+shimmed vanilla
 code executes on a JVM. CI green additionally proves MobiVM AOT
 compile + link on macOS. Neither proves the XR run: RoboVM runtime
-gaps (reflection, `java.time`, executors, log4j discovery) are exactly
-what Brandon's phone test answers, section by section.
+gaps (reflection, executors, log4j discovery) are exactly what
+Brandon's phone test answers, section by section.
+
+## XR round 1: java.time missing (Dec 29, 2026)
+
+First XR run: chunk at 60 FPS, math/NBT/chat sections green, but
+`vanilla-version` failed with `NoClassDefFoundError:
+java/time/Duration` at `SharedConstants.<clinit>`, and bootstrap /
+registry / blockstate / itemstack / datafixer / validate all cascaded
+from the uninitialized `SharedConstants`/`Registry`. RoboVM's runtime
+has no `java.time` at all.
+
+Audit of the transformed fat jar (vanilla + libraries): 13 classes
+reference 10 `java.time` types, 26 distinct members - `Duration`
+(ofMillis/ofSeconds/toMillis/toNanos), `Instant`
+(now/plusSeconds/isAfter/toEpochMilli), `LocalDate`
+(now/get MONTH_OF_YEAR/DAY_OF_MONTH, Halloween checks),
+`LocalDateTime` (now/format, backup folder names), `ZonedDateTime`
+(parse/toInstant, version.json build_time), `ChronoField` fields,
+`TemporalField`, `DateTimeFormatter`, `DateTimeFormatterBuilder`
+(appendValue/appendLiteral/toFormatter) and `SignStyle.EXCEEDS_PAD`.
+
+Fix, same pattern as the function/stream shim: the remapper rewrites
+`java/time/*` (class refs, descriptors, string literals, resource
+text) to `bakecraft/shim/time/*`, implemented in
+`step5/src/main/java/bakecraft/shim/time/` with real semantics
+(Calendar-backed local now(), exact ISO offset parse for
+build_time, zero-padded formatter). A `vanilla-time-shim` section
+exercises the surface on screen; because the section's own
+`java.time` calls are remapped too, desktop pre-flight tests the
+shim rather than the JDK's java.time.
 
 ## AOT round 2: phantom trap types (run 52573563483)
 

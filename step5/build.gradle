@@ -552,6 +552,13 @@ class ShimRemapper extends Remapper {
             'java8/lang/'            : 'bakecraft/shim/lang/',
             'java/util/function/'    : 'bakecraft/shim/function/',
             'java/util/stream/'      : 'bakecraft/shim/stream/',
+            // RoboVM's runtime has no java.time at all (XR Step 5:
+            // NoClassDefFoundError java/time/Duration in
+            // SharedConstants.<clinit> cascaded into every bootstrap
+            // section). Remap onto the bakecraft.shim.time surface
+            // audited from the fat jar (Duration/Instant/LocalDate/
+            // LocalDateTime/ZonedDateTime/ChronoField/formatter).
+            'java/time/'             : 'bakecraft/shim/time/',
             // RoboVM's runtime bundles an old Android httpclient under
             // org.apache.http.* and it shadows vanilla's 4.3.3 classes
             // (XR: URLEncodedUtils.encPath NoSuchMethod). Rename ours.
@@ -889,6 +896,7 @@ class RewriteMethodVisitor extends MethodVisitor {
             'java8.lang.'            : 'bakecraft.shim.lang.',
             'java.util.function.'    : 'bakecraft.shim.function.',
             'java.util.stream.'      : 'bakecraft.shim.stream.',
+            'java.time.'             : 'bakecraft.shim.time.',
             'org.apache.http.'       : 'bakecraft.http.',
             'org.apache.commons.codec.'   : 'bakecraft.codec.',
             'org.apache.commons.logging.' : 'bakecraft.logging.',
@@ -904,6 +912,7 @@ class RewriteMethodVisitor extends MethodVisitor {
             'java8/lang/'            : 'bakecraft/shim/lang/',
             'java/util/function/'    : 'bakecraft/shim/function/',
             'java/util/stream/'      : 'bakecraft/shim/stream/',
+            'java/time/'             : 'bakecraft/shim/time/',
             'org/apache/http/'       : 'bakecraft/http/',
             // Same shadow trap (verified in robovm-rt 2.3.24 jar): the
             // runtime bundles old Android commons-codec (Hex has no
@@ -1571,6 +1580,7 @@ task shimJars {
                                     .replace('java8.util.concurrent.', 'bakecraft.shim.concurrent.')
                                     .replace('java8.util.', 'bakecraft.shim.')
                                     .replace('java8.lang.', 'bakecraft.shim.lang.')
+                                    .replace('java.time.', 'bakecraft.shim.time.')
                                     .replace('org.apache.http.', 'bakecraft.http.')
                                     .replace('org.apache.commons.codec.', 'bakecraft.codec.')
                                     .replace('org.apache.commons.logging.', 'bakecraft.logging.')
