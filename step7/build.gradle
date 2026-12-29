@@ -1527,23 +1527,18 @@ class MojangRemap {
                     classes++
                 } else if (name == 'version.json' ||
                         name == 'pack.mcmeta' ||
-                        name == 'assets/.mcassetsroot' ||
-                        name == 'data/.mcassetsroot' ||
-                        name == 'assets/minecraft/lang/en_us.json' ||
-                        (name.startsWith('assets/minecraft/textures/gui/title/') &&
-                         !name.contains('/background/')) ||
-                        name == 'assets/minecraft/textures/gui/widgets.png' ||
-                        name == 'assets/minecraft/textures/gui/options_background.png' ||
-                        name.startsWith('assets/minecraft/font/') ||
-                        name.startsWith('assets/minecraft/textures/font/') ||
-                        name == 'assets/minecraft/texts/splashes.txt') {
-                    // Title-path assets, extracted at build time from
-                    // the official jar, never committed: logo, edition,
-                    // widgets (buttons), font definitions + atlases
-                    // (Step 7 FontManager reload reads font/*.json),
-                    // splashes. The panorama faces in the jar are
-                    // placeholders; the real ones come from the asset
-                    // index in fetchVanilla and are merged by shimJars.
+                        name.startsWith('assets/') ||
+                        name.startsWith('data/')) {
+                    // All jar assets + data, extracted at build time
+                    // from the official jar, never committed. The
+                    // initial resource reload (round 8 real screen
+                    // path) walks font/colormap/model/texture
+                    // listeners and dies on the first missing asset;
+                    // world rendering needs block textures/models
+                    // and the integrated server needs data/ anyway.
+                    // Panorama faces in the jar are placeholders;
+                    // shimJars merges the real asset-index faces
+                    // over them afterwards.
                     zos.putNextEntry(new ZipEntry(name))
                     zos.write(zf.getInputStream(entry).bytes)
                     zos.closeEntry()
