@@ -19,7 +19,6 @@ dependencies {
 
 robovm {
     archs = 'arm64'
-    iosInfoPList = file('Info.plist.xml')
 }
 
 [robovmInstall, robovmArchive, createIPA].each { it.dependsOn build }

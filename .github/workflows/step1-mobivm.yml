@@ -29,6 +29,7 @@ jobs:
       - name: AOT compile with MobiVM (unsigned install)
         working-directory: step1
         run: |
+          set -o pipefail
           mkdir -p resources
           gradle --no-daemon -Probovm.archs=arm64 robovmInstall --stacktrace 2>&1 | tee /tmp/build.log
           echo "--- build tree ---"
