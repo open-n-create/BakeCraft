@@ -151,8 +151,9 @@ public class Main extends UIApplicationDelegateAdapter {
             b.addSchema(2586, new BiFunction<Integer, Schema, Schema>() {
                 public Schema apply(Integer versionKey, Schema parent) {
                     return new Schema(versionKey.intValue(), parent) {
-                        @Override public Map registerTypes(Schema schema) {
-                            return new HashMap();
+                        // DFU 4.0.26: registerTypes(Schema, Map, Map) void
+                        @Override public void registerTypes(Schema schema,
+                                Map entities, Map blockEntities) {
                         }
                         @Override public Map registerEntities(Schema schema) {
                             return new HashMap();
