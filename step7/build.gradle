@@ -1432,6 +1432,9 @@ class MojangRemap {
                     zos.closeEntry()
                     classes++
                 } else if (name == 'version.json' ||
+                        name == 'pack.mcmeta' ||
+                        name == 'assets/.mcassetsroot' ||
+                        name == 'data/.mcassetsroot' ||
                         name == 'assets/minecraft/lang/en_us.json' ||
                         (name.startsWith('assets/minecraft/textures/gui/title/') &&
                          !name.contains('/background/')) ||
