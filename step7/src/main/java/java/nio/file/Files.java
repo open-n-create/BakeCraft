@@ -35,6 +35,12 @@ public final class Files {
 
     private static File file(Path path) { return path.toFile(); }
 
+    private static boolean isJar(Path path) { return path instanceof JarPath; }
+
+    private static IOException readOnly(Path path) {
+        return new IOException("read-only jar file system: " + path);
+    }
+
     private static boolean has(OpenOption[] options, StandardOpenOption want) {
         if (options != null) {
             for (OpenOption o : options) if (o == want) return true;
@@ -51,35 +57,49 @@ public final class Files {
 
     // ---- existence / type -------------------------------------------------
     public static boolean exists(Path path, LinkOption... options) {
-        return file(path).exists();
+        return isJar(path) ? ((JarPath) path).exists() : file(path).exists();
     }
 
     public static boolean notExists(Path path, LinkOption... options) {
-        return !file(path).exists();
+        return !exists(path, options);
     }
 
     public static boolean isDirectory(Path path, LinkOption... options) {
-        return file(path).isDirectory();
+        return isJar(path) ? ((JarPath) path).isDirectory()
+                : file(path).isDirectory();
     }
 
     public static boolean isRegularFile(Path path, LinkOption... options) {
-        return file(path).isFile();
+        return isJar(path) ? ((JarPath) path).isRegularFile()
+                : file(path).isFile();
     }
 
     public static boolean isSymbolicLink(Path path) { return false; }
-    public static boolean isReadable(Path path) { return file(path).canRead(); }
-    public static boolean isWritable(Path path) { return file(path).canWrite(); }
-    public static boolean isExecutable(Path path) { return file(path).canExecute(); }
+    public static boolean isReadable(Path path) {
+        return isJar(path) ? ((JarPath) path).exists() : file(path).canRead();
+    }
+    public static boolean isWritable(Path path) {
+        return !isJar(path) && file(path).canWrite();
+    }
+    public static boolean isExecutable(Path path) {
+        return !isJar(path) && file(path).canExecute();
+    }
     public static boolean isHidden(Path path) throws IOException {
-        return file(path).isHidden();
+        return !isJar(path) && file(path).isHidden();
     }
 
     public static boolean isSameFile(Path path, Path path2) throws IOException {
         if (path.equals(path2)) return true;
+        if (isJar(path) || isJar(path2)) return false;
         return file(path).getCanonicalFile().equals(file(path2).getCanonicalFile());
     }
 
     public static long size(Path path) throws IOException {
+        if (isJar(path)) {
+            JarPath jar = (JarPath) path;
+            if (jar.isDirectory()) return 0L;
+            return jar.fs.entrySize(path.toString());
+        }
         File f = file(path);
         if (!f.exists()) throw new NoSuchFileException(path.toString());
         return f.length();
@@ -87,12 +107,17 @@ public final class Files {
 
     public static FileTime getLastModifiedTime(Path path, LinkOption... options)
             throws IOException {
+        if (isJar(path)) {
+            return FileTime.fromMillis(
+                    ((JarPath) path).fs.entryTime(path.toString()));
+        }
         File f = file(path);
         if (!f.exists()) throw new NoSuchFileException(path.toString());
         return FileTime.fromMillis(f.lastModified());
     }
 
     public static Path setLastModifiedTime(Path path, FileTime time) throws IOException {
+        if (isJar(path)) throw readOnly(path);
         file(path).setLastModified(time.toMillis());
         return path;
     }
@@ -104,6 +129,7 @@ public final class Files {
     // ---- create / delete --------------------------------------------------
     public static Path createDirectory(Path dir, FileAttribute<?>... attrs)
             throws IOException {
+        if (isJar(dir)) throw readOnly(dir);
         File f = file(dir);
         if (f.exists()) throw new FileAlreadyExistsException(dir.toString());
         if (!f.mkdir()) throw new IOException("createDirectory failed: " + dir);
@@ -112,6 +138,7 @@ public final class Files {
 
     public static Path createDirectories(Path dir, FileAttribute<?>... attrs)
             throws IOException {
+        if (isJar(dir)) throw readOnly(dir);
         File f = file(dir);
         if (f.isDirectory()) return dir;
         if (f.exists()) throw new FileAlreadyExistsException(dir.toString());
@@ -123,6 +150,7 @@ public final class Files {
 
     public static Path createFile(Path path, FileAttribute<?>... attrs)
             throws IOException {
+        if (isJar(path)) throw readOnly(path);
         File f = file(path);
         if (!f.createNewFile()) throw new FileAlreadyExistsException(path.toString());
         return path;
@@ -156,6 +184,7 @@ public final class Files {
     }
 
     public static void delete(Path path) throws IOException {
+        if (isJar(path)) throw readOnly(path);
         File f = file(path);
         if (!f.exists()) throw new NoSuchFileException(path.toString());
         if (f.isDirectory()) {
@@ -168,7 +197,7 @@ public final class Files {
     }
 
     public static boolean deleteIfExists(Path path) throws IOException {
-        if (!file(path).exists()) return false;
+        if (!exists(path)) return false;
         delete(path);
         return true;
     }
@@ -176,6 +205,13 @@ public final class Files {
     // ---- streams ----------------------------------------------------------
     public static InputStream newInputStream(Path path, OpenOption... options)
             throws IOException {
+        if (isJar(path)) {
+            JarPath jar = (JarPath) path;
+            if (jar.isDirectory()) {
+                throw new IOException("is a directory: " + path);
+            }
+            return jar.fs.openEntry(path.toString());
+        }
         File f = file(path);
         if (!f.exists()) throw new NoSuchFileException(path.toString());
         if (f.isDirectory()) throw new IOException("is a directory: " + path);
@@ -184,6 +220,7 @@ public final class Files {
 
     public static OutputStream newOutputStream(Path path, OpenOption... options)
             throws IOException {
+        if (isJar(path)) throw readOnly(path);
         File f = file(path);
         boolean append = has(options, StandardOpenOption.APPEND);
         if (has(options, StandardOpenOption.CREATE_NEW) && f.exists()) {
@@ -283,6 +320,7 @@ public final class Files {
     // ---- copy / move ------------------------------------------------------
     public static long copy(InputStream in, Path target, CopyOption... options)
             throws IOException {
+        if (isJar(target)) throw readOnly(target);
         File f = file(target);
         if (f.exists() && !hasCopy(options, StandardCopyOption.REPLACE_EXISTING)) {
             throw new FileAlreadyExistsException(target.toString());
@@ -320,31 +358,34 @@ public final class Files {
 
     public static Path copy(Path source, Path target, CopyOption... options)
             throws IOException {
-        File src = file(source), dst = file(target);
-        if (!src.exists()) throw new NoSuchFileException(source.toString());
+        if (isJar(target)) throw readOnly(target);
+        if (!exists(source)) throw new NoSuchFileException(source.toString());
+        File dst = file(target);
         if (dst.exists() && !hasCopy(options, StandardCopyOption.REPLACE_EXISTING)) {
             throw new FileAlreadyExistsException(target.toString());
         }
-        if (src.isDirectory()) {
+        if (isDirectory(source)) {
             if (!dst.exists() && !dst.mkdirs()) {
                 throw new IOException("copy directory failed: " + target);
             }
             return target;
         }
-        InputStream in = new FileInputStream(src);
+        InputStream in = newInputStream(source);
         try {
             copy(in, target, StandardCopyOption.REPLACE_EXISTING);
         } finally {
             in.close();
         }
         if (hasCopy(options, StandardCopyOption.COPY_ATTRIBUTES)) {
-            dst.setLastModified(src.lastModified());
+            dst.setLastModified(getLastModifiedTime(source).toMillis());
         }
         return target;
     }
 
     public static Path move(Path source, Path target, CopyOption... options)
             throws IOException {
+        if (isJar(source)) throw readOnly(source);
+        if (isJar(target)) throw readOnly(target);
         File src = file(source), dst = file(target);
         if (!src.exists()) throw new NoSuchFileException(source.toString());
         if (dst.exists()) {
@@ -383,6 +424,13 @@ public final class Files {
     }
 
     private static List<Path> listChildren(Path dir) throws IOException {
+        if (isJar(dir)) {
+            List<Path> out = new ArrayList<Path>();
+            for (String name : ((JarPath) dir).fs.childNames(dir.toString())) {
+                out.add(dir.resolve(name));
+            }
+            return out;
+        }
         File f = file(dir);
         if (!f.exists()) throw new NoSuchFileException(dir.toString());
         if (!f.isDirectory()) throw new NotDirectoryException(dir.toString());
@@ -427,24 +475,20 @@ public final class Files {
         return Stream.of(children.toArray(new Path[children.size()]));
     }
 
-    private static void walkInto(Path path, int depth, List<Path> out) {
+    private static void walkInto(Path path, int depth, List<Path> out)
+            throws IOException {
         out.add(path);
         if (depth <= 0) return;
-        File f = file(path);
-        if (f.isDirectory()) {
-            String[] names = f.list();
-            if (names != null) {
-                Arrays.sort(names);
-                for (String name : names) {
-                    walkInto(path.resolve(name), depth - 1, out);
-                }
+        if (isDirectory(path)) {
+            for (Path child : listChildren(path)) {
+                walkInto(child, depth - 1, out);
             }
         }
     }
 
     public static Stream<Path> walk(Path start, int maxDepth,
                                     FileVisitOption... options) throws IOException {
-        if (!file(start).exists()) throw new NoSuchFileException(start.toString());
+        if (!exists(start)) throw new NoSuchFileException(start.toString());
         List<Path> out = new ArrayList<Path>();
         walkInto(start, maxDepth, out);
         return Stream.of(out.toArray(new Path[out.size()]));
@@ -467,6 +511,38 @@ public final class Files {
     // ---- attributes -------------------------------------------------------
     public static <A extends BasicFileAttributes> A readAttributes(
             Path path, Class<A> type, LinkOption... options) throws IOException {
+        if (isJar(path)) {
+            final JarPath jar = (JarPath) path;
+            if (!jar.exists()) throw new NoSuchFileException(path.toString());
+            BasicFileAttributes attrs = new BasicFileAttributes() {
+                public FileTime lastModifiedTime() {
+                    try {
+                        return FileTime.fromMillis(
+                                jar.fs.entryTime(jar.toString()));
+                    } catch (IOException e) {
+                        return FileTime.fromMillis(0L);
+                    }
+                }
+                public FileTime lastAccessTime() { return lastModifiedTime(); }
+                public FileTime creationTime() { return lastModifiedTime(); }
+                public boolean isRegularFile() { return jar.isRegularFile(); }
+                public boolean isDirectory() { return jar.isDirectory(); }
+                public boolean isSymbolicLink() { return false; }
+                public boolean isOther() {
+                    return !jar.isRegularFile() && !jar.isDirectory();
+                }
+                public long size() {
+                    try {
+                        return jar.isRegularFile()
+                                ? jar.fs.entrySize(jar.toString()) : 0L;
+                    } catch (IOException e) {
+                        return 0L;
+                    }
+                }
+                public Object fileKey() { return null; }
+            };
+            return type.cast(attrs);
+        }
         final File f = file(path);
         if (!f.exists()) throw new NoSuchFileException(path.toString());
         BasicFileAttributes attrs = new BasicFileAttributes() {
@@ -521,9 +597,13 @@ public final class Files {
     public static Set<java.nio.file.attribute.PosixFilePermission>
             getPosixFilePermissions(Path path, LinkOption... options)
             throws IOException {
-        File f = file(path);
         Set<java.nio.file.attribute.PosixFilePermission> out =
                 new HashSet<java.nio.file.attribute.PosixFilePermission>();
+        if (isJar(path)) {
+            out.add(java.nio.file.attribute.PosixFilePermission.OWNER_READ);
+            return out;
+        }
+        File f = file(path);
         if (f.canRead()) {
             out.add(java.nio.file.attribute.PosixFilePermission.OWNER_READ);
         }
@@ -539,6 +619,7 @@ public final class Files {
     public static Path setPosixFilePermissions(Path path,
             Set<java.nio.file.attribute.PosixFilePermission> perms)
             throws IOException {
+        if (isJar(path)) throw readOnly(path);
         File f = file(path);
         f.setReadable(perms.contains(
                 java.nio.file.attribute.PosixFilePermission.OWNER_READ));
@@ -550,6 +631,17 @@ public final class Files {
     }
 
     public static FileStore getFileStore(Path path) throws IOException {
+        if (isJar(path)) {
+            final File jar = ((JarPath) path).fs.jarFile;
+            return new FileStore() {
+                public String name() { return jar.getPath(); }
+                public String type() { return "jar"; }
+                public boolean isReadOnly() { return true; }
+                public long getTotalSpace() { return jar.length(); }
+                public long getUsableSpace() { return 0L; }
+                public long getUnallocatedSpace() { return 0L; }
+            };
+        }
         final File f = file(path).getAbsoluteFile();
         return new FileStore() {
             public String name() { return f.getPath(); }
@@ -617,6 +709,43 @@ public final class Files {
 
     public static java.nio.channels.SeekableByteChannel newByteChannel(
             Path path, OpenOption... options) throws IOException {
+        if (isJar(path)) {
+            boolean write = has(options, StandardOpenOption.WRITE)
+                    || has(options, StandardOpenOption.APPEND)
+                    || has(options, StandardOpenOption.CREATE)
+                    || has(options, StandardOpenOption.CREATE_NEW)
+                    || has(options, StandardOpenOption.TRUNCATE_EXISTING);
+            if (write) throw readOnly(path);
+            final byte[] data = readAllBytes(path);
+            return new java.nio.channels.SeekableByteChannel() {
+                private boolean open = true;
+                private long position = 0L;
+                public int read(java.nio.ByteBuffer dst) throws IOException {
+                    if (position >= data.length) return -1;
+                    int n = Math.min(dst.remaining(),
+                            data.length - (int) position);
+                    dst.put(data, (int) position, n);
+                    position += n;
+                    return n;
+                }
+                public int write(java.nio.ByteBuffer src) throws IOException {
+                    throw new IOException("read-only jar file system");
+                }
+                public long position() throws IOException { return position; }
+                public java.nio.channels.SeekableByteChannel position(
+                        long newPosition) throws IOException {
+                    position = newPosition;
+                    return this;
+                }
+                public long size() throws IOException { return data.length; }
+                public java.nio.channels.SeekableByteChannel truncate(
+                        long size) throws IOException {
+                    throw new IOException("read-only jar file system");
+                }
+                public boolean isOpen() { return open; }
+                public void close() throws IOException { open = false; }
+            };
+        }
         final java.io.RandomAccessFile raf;
         boolean write = has(options, StandardOpenOption.WRITE)
                 || has(options, StandardOpenOption.APPEND)

@@ -321,6 +321,26 @@ public final class Java8 {
     }
     public static String localeUnicodeType(Locale locale, String key) { return null; }
 
+    // Wrapper.hashCode(primitive) statics are Java 8; RoboVM's
+    // runtime lacks them (XR Step 7: Boolean.hashCode(Z) in
+    // RenderStateShard$BooleanStateShard.hashCode, reached from
+    // FontManager reload -> RenderType.create). Exact JDK values.
+    public static int hashCode(boolean value) { return value ? 1231 : 1237; }
+    public static int hashCode(byte value) { return value; }
+    public static int hashCode(char value) { return value; }
+    public static int hashCode(short value) { return value; }
+    public static int hashCode(int value) { return value; }
+    public static int hashCode(long value) {
+        return (int) (value ^ (value >>> 32));
+    }
+    public static int hashCode(float value) {
+        return Float.floatToIntBits(value);
+    }
+    public static int hashCode(double value) {
+        long bits = Double.doubleToLongBits(value);
+        return (int) (bits ^ (bits >>> 32));
+    }
+
     public static int sum(int a, int b) { return a + b; }
     public static int max(int a, int b) { return a >= b ? a : b; }
     public static int min(int a, int b) { return a <= b ? a : b; }

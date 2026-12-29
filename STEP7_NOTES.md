@@ -52,3 +52,46 @@ panorama.
 - The init probe is a probe: a constructed `Minecraft` would still
   need its run loop, sound engine (OpenAL shim), options/saves and
   world join. Auth/TLS still placeholder.
+
+## Round 5: XR Step 7 failures
+
+First XR run: title layout still rendered (dirt/logo/buttons, taps
+counting) but no text/panorama. Four named failures, all fixed:
+
+- **jar FileSystem** (`step7-resources`): `VanillaPackResources
+  .<clinit>` opens `FileSystems.newFileSystem(jar:file:.../
+  bakecraft-shimmed.jar!/assets/.mcassetsroot)`; our nio.file shim
+  threw UnsupportedOperationException (desktop zipfs hid it in
+  pre-flight). Implemented a real read-only jar FileSystem
+  (`JarFileSystem`/`JarPath`, ZipFile-backed, directories derived
+  from entry prefixes since the fat jar has no directory entries)
+  and taught `Files` to dispatch jar paths (exists/walk/list/
+  newDirectoryStream/newInputStream/readAttributes/size/time/
+  byte channel; writes fail read-only). `Paths.get(jar:...)` and
+  `newFileSystem(Path, loader)` (zip packs) open the same view,
+  cached per jar.
+- **SimpleTexture NPE** (`step7-textures`): cascade - resources
+  section died in BakePack construction, so `resources` was null
+  and `SimpleTexture.load(null)` NPE'd. Fixed by jarfs above;
+  textures/font sections now also fail with a named
+  "resources failed earlier" message instead of a bare NPE.
+- **Boolean.hashCode** (`step7-font`): Java 8 wrapper
+  `hashCode(primitive)` statics are absent from RoboVM's runtime
+  (BooleanStateShard during FontManager reload -> RenderType
+  .create). All eight wrappers rewritten to exact-value helpers
+  in `bakecraft.shim.Java8`, same pattern as sum/max/min.
+- **okhttp HttpHandler** (`step7-minecraft-init`): libcore
+  `URL.setupStreamHandler` loads `com.android.okhttp.HttpHandler`
+  by name; absent/tree-shaken, so `new URL(...)` in `Snooper.<init>`
+  threw AssertionError(ClassNotFound) and stopped
+  `Minecraft.<init>`. Provided `HttpHandler`/`HttpsHandler` under
+  that exact name, force-linked in robovm.xml. HTTP is a real
+  socket HTTP/1.1 client; HTTPS construction succeeds but
+  connecting fails loudly until SecureTransport TLS is wired
+  (placeholder TLS cannot open sockets).
+
+Expected on XR: resources/textures/font sections green, panorama
+behind logo, button labels + splash + version text, and
+Minecraft.<init> proceeding past Snooper to wherever it stops
+next (named in the log). Desktop+CI still do not prove the XR
+run; jarfs/okhttp paths only execute on device.

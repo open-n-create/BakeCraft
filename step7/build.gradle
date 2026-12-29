@@ -797,6 +797,15 @@ class RewriteMethodVisitor extends MethodVisitor {
                  'requireNonNullElseGet'].contains(name)) {
             return ['bakecraft/shim/Objects', name, desc]
         }
+        // Wrapper.hashCode(primitive) is Java 8 (XR Step 7:
+        // Boolean.hashCode(Z) NoSuchMethod in BooleanStateShard).
+        // Instance hashCode()I stays untouched.
+        if (['java/lang/Boolean', 'java/lang/Byte', 'java/lang/Character',
+             'java/lang/Short', 'java/lang/Integer', 'java/lang/Long',
+             'java/lang/Float', 'java/lang/Double'].contains(owner) &&
+                name == 'hashCode' && desc != '()I') {
+            return ['bakecraft/shim/Java8', 'hashCode', desc]
+        }
         if (['java/lang/Integer', 'java/lang/Long', 'java/lang/Double'].contains(owner) &&
                 ['sum', 'max', 'min', 'compareUnsigned', 'divideUnsigned',
                  'remainderUnsigned'].contains(name)) {

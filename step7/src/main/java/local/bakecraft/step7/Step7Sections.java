@@ -97,10 +97,11 @@ public final class Step7Sections {
     /**
      * VanillaPackResources reads single resources from the classpath,
      * which works in the fat jar / RoboVM bundle. Its getResources
-     * walk, though, opens a zip FileSystem over the jar URL — desktop
-     * has that, RoboVM does not (our java.nio.file zipfs throws).
-     * FontManager reload lists font/*.json through that walk, so
-     * answer the listing directly for the font files we bake in.
+     * walk opens a zip FileSystem over the jar URL — desktop has
+     * that, and since round 5 our java.nio.file jarfs does too.
+     * FontManager reload lists font/*.json through that walk;
+     * answering the listing directly for the font files we bake in
+     * stays as a belt-and-braces shortcut.
      */
     private static final class BakePack extends VanillaPackResources {
         BakePack() { super("minecraft"); }
@@ -166,6 +167,11 @@ public final class Step7Sections {
         });
         section(p, "step7-textures", new Section() {
             public String run() throws Exception {
+                if (resources == null) {
+                    throw new IllegalStateException(
+                            "step7-resources failed earlier; no resource "
+                            + "manager (see its FAIL above)");
+                }
                 textures = new TextureManager(resources);
                 ResourceLocation logoLoc = new ResourceLocation(
                         "minecraft", "textures/gui/title/minecraft.png");
@@ -194,6 +200,11 @@ public final class Step7Sections {
         });
         section(p, "step7-font", new Section() {
             public String run() throws Exception {
+                if (resources == null || textures == null) {
+                    throw new IllegalStateException(
+                            "step7-resources/textures failed earlier; "
+                            + "see FAIL above");
+                }
                 FontManager fontManager = new FontManager(textures);
                 resources.registerReloadListener(fontManager.getReloadListener());
                 List<PackResources> packs = new ArrayList<PackResources>();

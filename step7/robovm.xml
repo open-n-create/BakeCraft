@@ -59,5 +59,10 @@
          names through GlyphProviderType factories; keep them all. -->
     <pattern>net.minecraft.client.gui.font.providers.**</pattern>
     <pattern>net.minecraft.client.gui.font.glyphs.**</pattern>
+    <!-- Step 7 round 5: libcore URL loads com.android.okhttp
+         .HttpHandler/HttpsHandler by class name (XR: Snooper URL
+         construction ClassNotFound stopped Minecraft.<init>).
+         Only reached by name, so force-link. -->
+    <pattern>com.android.okhttp.**</pattern>
   </forceLinkClasses>
 </config>
