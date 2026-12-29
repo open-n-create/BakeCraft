@@ -1563,13 +1563,32 @@ class MojangRemapper extends Remapper {
 
 class IndyNameVisitor extends ClassVisitor {
     private final MojangRemap m
+    private String obfClassName
     IndyNameVisitor(ClassVisitor cv, MojangRemap m) {
         super(Opcodes.ASM9, cv)
         this.m = m
     }
     @Override
+    void visit(int version, int access, String name, String signature,
+               String superName, String[] interfaces) {
+        obfClassName = name
+        super.visit(version, access, name, signature, superName, interfaces)
+    }
+    @Override
     MethodVisitor visitMethod(int access, String name, String desc,
                               String signature, String[] exceptions) {
+        // BakeCraft drives Minecraft's task queue from its own
+        // frame loop (no vanilla run loop on iOS): widen
+        // BlockableEventLoop.pollTask/runAllTasks to public so
+        // Step7Sections can drain reload-apply tasks and clear
+        // the LoadingOverlay that blocks screen clicks.
+        String namedClass = m.classMap[obfClassName]
+        String namedMethod = m.lookupMethod(obfClassName, name, desc)
+        if (namedClass == 'net/minecraft/util/thread/BlockableEventLoop' &&
+                (namedMethod == 'pollTask' || namedMethod == 'runAllTasks')) {
+            access = (access & ~(Opcodes.ACC_PRIVATE | Opcodes.ACC_PROTECTED)) |
+                    Opcodes.ACC_PUBLIC
+        }
         MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions)
         if (mv == null) return null
         final MojangRemap remap = m
