@@ -19,6 +19,7 @@ dependencies {
 
 robovm {
     archs = 'arm64'
+    iosSkipSigning = true
 }
 
 [robovmInstall, robovmArchive, createIPA].each { it.dependsOn build }
