@@ -27,7 +27,6 @@ import org.robovm.apple.uikit.UIFont;
 import org.robovm.apple.uikit.UILabel;
 import org.robovm.apple.uikit.UITextView;
 import org.robovm.apple.uikit.UIButton;
-import org.robovm.apple.uikit.UIButtonType;
 import org.robovm.apple.uikit.UIControl;
 import org.robovm.apple.uikit.UIControlState;
 import org.robovm.apple.uikit.UIPasteboard;
@@ -452,8 +451,7 @@ public class Main extends UIApplicationDelegateAdapter {
         // (Brandon, Step 6 first run). One tap puts the whole log -
         // overlay header + every section line + error - on the
         // pasteboard so it can be pasted straight into chat.
-        copyButton = UIButton.create(UIButtonType.Custom);
-        copyButton.setFrame(new CGRect(new CGPoint(bounds.getWidth() - 138,
+        copyButton = new UIButton(new CGRect(new CGPoint(bounds.getWidth() - 138,
                 bounds.getHeight() - 96), new CGSize(130, 48)));
         copyButton.setTitle("COPY LOGS", UIControlState.Normal);
         copyButton.setTitleColor(UIColor.white(), UIControlState.Normal);
