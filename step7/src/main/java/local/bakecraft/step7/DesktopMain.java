@@ -40,6 +40,50 @@ public final class DesktopMain {
             System.out.println("FAIL desktop text uv check: " + e);
             System.exit(1);
         }
+        // Round 8 XR garbled glyphs: NativeImage.upload sub-rect
+        // uploads set UNPACK_ROW_LENGTH/SKIP_*; the shim must copy
+        // from the base pointer including skips, not w*h*4.
+        org.lwjgl.opengl.GL11.glPixelStorei(
+                org.lwjgl.opengl.GL11.GL_UNPACK_ROW_LENGTH, 256);
+        org.lwjgl.opengl.GL11.glPixelStorei(
+                org.lwjgl.opengl.GL11.GL_UNPACK_SKIP_PIXELS, 16);
+        org.lwjgl.opengl.GL11.glPixelStorei(
+                org.lwjgl.opengl.GL11.GL_UNPACK_SKIP_ROWS, 32);
+        int subBytes = org.lwjgl.opengl.GL11.subImageSourceBytes(
+                8, 8, org.lwjgl.opengl.GL11.GL_RGBA,
+                org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE);
+        int expect = ((32 + 7) * 256 + 16 + 8) * 4;
+        org.lwjgl.opengl.GL11.glPixelStorei(
+                org.lwjgl.opengl.GL11.GL_UNPACK_ROW_LENGTH, 0);
+        org.lwjgl.opengl.GL11.glPixelStorei(
+                org.lwjgl.opengl.GL11.GL_UNPACK_SKIP_PIXELS, 0);
+        org.lwjgl.opengl.GL11.glPixelStorei(
+                org.lwjgl.opengl.GL11.GL_UNPACK_SKIP_ROWS, 0);
+        if (subBytes != expect) {
+            System.out.println("FAIL desktop subimage bytes=" + subBytes
+                    + " expect=" + expect);
+            System.exit(1);
+        }
+        System.out.println("title subimage unpack bytes ok " + subBytes);
+        // Real screen path: render the real TitleScreen, then a
+        // synthetic Singleplayer tap through GLFW inject (the UIKit
+        // touch path) must open the real SelectWorldScreen.
+        try {
+            boolean rendered = Step7Sections.renderScreen(1.0);
+            System.out.println("step7 real screen rendered=" + rendered
+                    + " screen=" + Step7Sections.screenName());
+            String after = Step7Sections.desktopTapSingleplayer();
+            System.out.println("step7 singleplayer tap -> " + after);
+            if (!"SelectWorldScreen".equals(after)) {
+                System.out.println("FAIL desktop singleplayer tap screen="
+                        + after);
+                System.exit(1);
+            }
+        } catch (Throwable t) {
+            System.out.println("FAIL desktop real screen path");
+            t.printStackTrace(System.out);
+            System.exit(1);
+        }
         System.out.println("BakeCraft Step 7 desktop pre-flight done");
         // Minecraft.<init> probe / Util executors may leave non-daemon
         // threads behind; the pre-flight verdict is already printed.

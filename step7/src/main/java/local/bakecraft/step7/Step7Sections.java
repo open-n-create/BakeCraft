@@ -25,6 +25,8 @@ import com.mojang.math.Vector3f;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.User;
 import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.font.FontManager;
 import net.minecraft.client.main.GameConfig;
 import net.minecraft.client.renderer.texture.AbstractTexture;
@@ -36,6 +38,7 @@ import net.minecraft.server.packs.VanillaPackResources;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.SimpleReloadableResourceManager;
 
+import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL11;
 
 /**
@@ -75,6 +78,19 @@ public final class Step7Sections {
     private static String splash = "";
     private static final int[] panoramaTex = new int[6];
     private static boolean panoramaReady;
+    private static Minecraft minecraft;
+    private static VanillaSections.Progress progress;
+    private static String lastScreenName = "";
+    private static boolean screenTextureManagerRegistered;
+    private static long lastScreenTickMs;
+
+    public static boolean minecraftReady() {
+        return minecraft != null && minecraft.screen != null;
+    }
+    public static String screenName() {
+        return minecraft == null || minecraft.screen == null ? "none"
+                : minecraft.screen.getClass().getSimpleName();
+    }
 
     public static boolean panoramaReady() { return panoramaReady; }
     public static boolean fontReady() { return font != null; }
@@ -126,6 +142,7 @@ public final class Step7Sections {
     }
 
     public static void runAll(final VanillaSections.Progress p) {
+        progress = p;
         section(p, "step7-resources", new Section() {
             public String run() throws Exception {
                 vanillaPack = new BakePack();
@@ -293,11 +310,29 @@ public final class Step7Sections {
                     return "step7 minecraft-init stopped at:\n"
                             + VanillaSections.trace(t).trim();
                 }
+                minecraft = mc;
                 String out = "step7 minecraft-init CONSTRUCTED font=" + (mc.font != null)
                         + " window=" + (mc.getWindow() != null)
                         + " resources=" + (mc.getResourceManager() != null);
-                try { mc.stop(); } catch (Throwable ignored) {}
-                return out;
+                // Real screen path: hand the constructed client its
+                // real TitleScreen. setScreen inits it (buttons,
+                // splash, panorama); MouseHandler/KeyboardHandler
+                // callbacks registered by the constructor route
+                // UIKit touches (GLFW.inject*) into screen clicks,
+                // so tapping Singleplayer opens the real
+                // SelectWorldScreen. No mc.stop(): the instance
+                // stays alive and Main renders mc.screen per frame.
+                try {
+                    mc.setScreen(new TitleScreen());
+                } catch (Throwable t) {
+                    return out + " setScreen(TitleScreen) stopped at:\n"
+                            + VanillaSections.trace(t).trim();
+                }
+                lastScreenName = screenName();
+                return out + " screen=" + lastScreenName
+                        + " gui=" + mc.getWindow().getGuiScaledWidth()
+                        + "x" + mc.getWindow().getGuiScaledHeight()
+                        + " scale=" + mc.getWindow().getGuiScale();
             }
         });
     }
@@ -315,7 +350,9 @@ public final class Step7Sections {
         return new GameConfig(
                 new GameConfig.UserData(user, new PropertyMap(),
                         new PropertyMap(), Proxy.NO_PROXY),
-                new DisplayData(854, 480, java.util.OptionalInt.empty(),
+                new DisplayData(Math.max(320, GLFW.getFramebufferWidth()),
+                        Math.max(240, GLFW.getFramebufferHeight()),
+                        java.util.OptionalInt.empty(),
                         java.util.OptionalInt.empty(), false),
                 new GameConfig.FolderData(gameDir, resourcePackDir, assetsDir, "1.16"),
                 new GameConfig.GameData(false, "1.16.5", "release", false, false),
@@ -418,5 +455,77 @@ public final class Step7Sections {
         String copy = "Copyright Mojang AB. Do not distribute!";
         font.drawShadow(pose, copy, guiW - font.width(copy) - 2, guiH - 10, 0xFFFFFF);
         RenderSystem.disableBlend();
+    }
+
+    /**
+     * Render the real current screen (TitleScreen, then wherever
+     * taps take it) the way Minecraft's GUI pass does: ortho over
+     * GUI-scaled coordinates, PoseStack, mouse in GUI coords.
+     * Screen tick runs at vanilla 20 tps. Transitions are logged
+     * into the copyable log the frame after the tap lands.
+     */
+    public static boolean renderScreen(double seconds) {
+        if (!minecraftReady()) return false;
+        if (!screenTextureManagerRegistered) {
+            // RenderType shard texture binds must resolve in the
+            // client's own TextureManager once its font/screen
+            // textures are the ones being drawn (before this, the
+            // fake title text used Step7Sections' manager).
+            bakecraft.shim.RenderShards.registerTextureManager(
+                    minecraft.getTextureManager());
+            screenTextureManagerRegistered = true;
+        }
+        String now = screenName();
+        if (!now.equals(lastScreenName)) {
+            lastScreenName = now;
+            if (progress != null) {
+                progress.line("step7 screen -> " + now + "\n");
+            }
+        }
+        long nowMs = System.currentTimeMillis();
+        if (nowMs - lastScreenTickMs >= 50L) {
+            lastScreenTickMs = nowMs;
+            minecraft.screen.tick();
+        }
+        int guiW = minecraft.getWindow().getGuiScaledWidth();
+        int guiH = minecraft.getWindow().getGuiScaledHeight();
+        RenderSystem.matrixMode(GL11.GL_PROJECTION);
+        RenderSystem.loadIdentity();
+        RenderSystem.ortho(0.0, guiW, guiH, 0.0, 1000.0, 3000.0);
+        RenderSystem.matrixMode(GL11.GL_MODELVIEW);
+        RenderSystem.loadIdentity();
+        RenderSystem.translatef(0f, 0f, -2000f);
+        RenderSystem.disableDepthTest();
+        RenderSystem.disableCull();
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.color4f(1f, 1f, 1f, 1f);
+        double scale = minecraft.getWindow().getGuiScale();
+        int mouseX = scale > 0 ? (int) (GLFW.cursorX() / scale) : 0;
+        int mouseY = scale > 0 ? (int) (GLFW.cursorY() / scale) : 0;
+        PoseStack pose = new PoseStack();
+        minecraft.screen.render(pose, mouseX, mouseY, 1.0f);
+        RenderSystem.disableBlend();
+        return true;
+    }
+
+    /**
+     * Desktop pre-flight only: synthetic tap on the real
+     * Singleplayer button (centre of the first title button, in
+     * drawable pixels) through the same GLFW inject path UIKit
+     * touches use, then one render so the transition logs.
+     * Returns the resulting screen name.
+     */
+    public static String desktopTapSingleplayer() {
+        if (!minecraftReady()) return "none";
+        int guiW = minecraft.getWindow().getGuiScaledWidth();
+        int guiH = minecraft.getWindow().getGuiScaledHeight();
+        double scale = minecraft.getWindow().getGuiScale();
+        double x = (guiW / 2) * scale;
+        double y = (guiH / 4 + 48 + 10) * scale;
+        GLFW.injectMouseButton(0, GLFW.GLFW_PRESS, x, y);
+        GLFW.injectMouseButton(0, GLFW.GLFW_RELEASE, x, y);
+        renderScreen(1.0);
+        return screenName();
     }
 }

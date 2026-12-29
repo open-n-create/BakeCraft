@@ -169,3 +169,44 @@ wrapper hashCode / codePoints rewrites.
 Expected on XR: Singleplayer/Multiplayer/Options labels, splash and
 version text readable over the panorama, first-frame uv0 within
 [0,1], Minecraft.<init> past File.toPath to wherever it stops next.
+
+## Round 8: garbled glyphs (unpack pixel-store), real screen path
+
+Round 7 XR: `Minecraft.<init>` CONSTRUCTED on device
+(font/window/resources true, 447ms), panorama clean/rotating,
+FPS 59-60, no FAIL - but button/splash/version text was faint
+garbled pixels. UVs were normalized, so the atlas texture itself
+was wrong: `NativeImage.upload` sets
+`glPixelStorei(GL_UNPACK_ROW_LENGTH/SKIP_PIXELS/SKIP_ROWS)` and
+passes a pointer to the base of the full atlas image for each
+glyph sub-rectangle. The shim `glTexSubImage2D` copied only
+`w*h*4` contiguous bytes, ignoring unpack state, so every glyph
+upload read the wrong rows. Full-image uploads (logo, panorama,
+widgets) looked perfect, matching the screenshot. Fix: track
+unpack state in `glPixelStorei`; `glTexSubImage2D` copies from
+the base pointer exactly the bytes GLES will read including
+skips (`subImageSourceBytes`) and lets GLES3 honour
+ROW_LENGTH/SKIP_* itself. Desktop pre-flight asserts the byte
+count for a 256-row-length glyph upload.
+
+Real screen/singleplayer: the constructed `Minecraft` is kept
+alive (no `mc.stop()`), given the real `TitleScreen` via
+`setScreen`, and Main renders `minecraft.screen` per frame
+(ortho GUI pass, 20tps screen tick, mouse in GUI coords) with
+the fake title layout as fallback if the real screen throws.
+GameConfig display size now comes from the GLFW drawable, so
+the client window/gui scale match the XR (414x896, scale 2).
+UIKit touches already route through MouseHandler via
+`GLFW.inject*`, so tapping Singleplayer should open the real
+`SelectWorldScreen`; transitions log as `step7 screen -> ...`
+in COPY LOGS, and the results log no longer intercepts touches
+(bottom-row screen buttons sit under it). RenderType shard
+texture binds switch to the client's TextureManager on first
+real-screen render. Desktop pre-flight renders the real
+TitleScreen and asserts a synthetic Singleplayer tap lands on
+SelectWorldScreen.
+
+Expected on XR: readable Singleplayer/Multiplayer/Options +
+splash + version text on the real TitleScreen, tap Singleplayer
+opens the real world-select screen (empty list, Create New
+World). World creation/join, sound and auth remain unproven.

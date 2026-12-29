@@ -68,6 +68,9 @@ public final class GL11 {
     public static final int GL_DST_ALPHA = 0x0304, GL_ONE_MINUS_DST_ALPHA = 0x0305;
     public static final int GL_DST_COLOR = 0x0306, GL_ONE_MINUS_DST_COLOR = 0x0307;
     public static final int GL_UNPACK_ALIGNMENT = 0x0CF5, GL_PACK_ALIGNMENT = 0x0D05;
+    public static final int GL_UNPACK_ROW_LENGTH = 0x0CF2;
+    public static final int GL_UNPACK_SKIP_ROWS = 0x0CF3;
+    public static final int GL_UNPACK_SKIP_PIXELS = 0x0CF4;
     public static final int GL_TEXTURE_WIDTH = 0x1000, GL_TEXTURE_HEIGHT = 0x1001;
     public static final int GL_MAX_TEXTURE_SIZE = 0x0D33;
     public static final int GL_FILL = 0x1B02, GL_LINE = 0x1B01, GL_POINT = 0x1B00;
@@ -254,8 +257,41 @@ public final class GL11 {
     public static void glTexEnvi(int target, int pname, int param) {}
     public static void glTexGeni(int coord, int pname, int param) {}
     public static void glTexGenfv(int coord, int pname, FloatBuffer params) {}
+    // Unpack pixel-store state. NativeImage.upload sets ROW_LENGTH /
+    // SKIP_PIXELS / SKIP_ROWS and passes a pointer to the base of the
+    // full image for each glyph sub-rectangle of the font atlas.
+    // Round 7 XR glyphs were garbled because glTexSubImage2D copied
+    // only w*h*4 contiguous bytes and ignored this state, so every
+    // glyph upload read the wrong rows. Full-image uploads (logo,
+    // panorama, widgets) looked perfect, matching the screenshot.
+    private static int unpackRowLength, unpackSkipPixels, unpackSkipRows;
     public static void glPixelStorei(int pname, int param) {
+        if (pname == GL_UNPACK_ROW_LENGTH) unpackRowLength = param;
+        else if (pname == GL_UNPACK_SKIP_PIXELS) unpackSkipPixels = param;
+        else if (pname == GL_UNPACK_SKIP_ROWS) unpackSkipRows = param;
         if (GlNative.available) GlNative.glPixelStorei(pname, param);
+    }
+    private static int bytesPerPixel(int format, int type) {
+        int comps = format == GL_RGBA || format == 0x80E1 ? 4   // RGBA/BGRA
+                  : format == GL_RGB || format == 0x80E0 ? 3    // RGB/BGR
+                  : format == 0x8227 ? 2                        // RG
+                  : 1;                                          // RED/ALPHA/LUMINANCE/depth
+        return comps * typeSize(type);
+    }
+    /**
+     * Bytes from the base pointer GLES will read for a sub-image
+     * upload under the current unpack state (skips included). The
+     * shim copies exactly this many bytes from the base and lets
+     * GLES3 honour ROW_LENGTH/SKIP_* itself; copying only the
+     * sub-rectangle would double-apply the skips.
+     */
+    public static int subImageSourceBytes(int w, int h, int format, int type) {
+        if (w <= 0 || h <= 0) return 0;
+        int rowPixels = unpackRowLength > 0 ? unpackRowLength : w;
+        long pixels = (long) (unpackSkipRows + h - 1) * rowPixels
+                + unpackSkipPixels + w;
+        long bytes = pixels * bytesPerPixel(format, type);
+        return bytes > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) bytes;
     }
     public static void glPixelTransferf(int pname, float param) {}
     public static void glPushAttrib(int mask) {}
@@ -368,7 +404,8 @@ public final class GL11 {
         long ptr = 0;
         if (buf != null) {
             int off = MemoryUtil.resolveOffset(pixels);
-            int bytes = Math.min(buf.capacity() - off, w * h * 4);
+            int bytes = Math.min(buf.capacity() - off,
+                    subImageSourceBytes(w, h, format, type));
             byte[] data = new byte[bytes];
             ByteBuffer d = buf.duplicate();
             d.position(off); d.get(data);

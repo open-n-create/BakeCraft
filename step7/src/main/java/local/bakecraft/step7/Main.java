@@ -74,6 +74,7 @@ public class Main extends UIApplicationDelegateAdapter {
     private int shownVersion = -1;
     private volatile boolean sectionsDone;
     private boolean titleDone;
+    private boolean realScreenFailed;
     private boolean titleDiagLogged;
     private final java.util.Set<String> failedStages =
             new java.util.HashSet<String>();
@@ -355,19 +356,33 @@ public class Main extends UIApplicationDelegateAdapter {
             // the next stage/frame (round 5: font NPE poisoned every
             // following draw). First failure per stage is traced
             // into the copyable log.
-            try {
-                Step7Sections.renderPanorama(w / guiScale, h / guiScale, t);
-            } catch (Throwable th) { renderStageFailed("panorama", th); }
-            // Panorama wrote depth; GUI/title/text start from a
-            // clean depth buffer like vanilla's GUI pass.
-            GL11.glDisable(GL11.GL_DEPTH_TEST);
-            GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
-            try {
-                TitleSections.renderTitle(w / guiScale, h / guiScale);
-            } catch (Throwable th) { renderStageFailed("title", th); }
-            try {
-                Step7Sections.renderText(w / guiScale, h / guiScale, t);
-            } catch (Throwable th) { renderStageFailed("text", th); }
+            boolean realScreen = false;
+            if (!realScreenFailed && Step7Sections.minecraftReady()) {
+                // Real client screen (TitleScreen -> SelectWorld
+                // on Singleplayer tap). Touches already route
+                // through MouseHandler via GLFW.inject*.
+                try {
+                    realScreen = Step7Sections.renderScreen(t);
+                } catch (Throwable th) {
+                    realScreenFailed = true;
+                    renderStageFailed("screen", th);
+                }
+            }
+            if (!realScreen) {
+                try {
+                    Step7Sections.renderPanorama(w / guiScale, h / guiScale, t);
+                } catch (Throwable th) { renderStageFailed("panorama", th); }
+                // Panorama wrote depth; GUI/title/text start from a
+                // clean depth buffer like vanilla's GUI pass.
+                GL11.glDisable(GL11.GL_DEPTH_TEST);
+                GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
+                try {
+                    TitleSections.renderTitle(w / guiScale, h / guiScale);
+                } catch (Throwable th) { renderStageFailed("title", th); }
+                try {
+                    Step7Sections.renderText(w / guiScale, h / guiScale, t);
+                } catch (Throwable th) { renderStageFailed("text", th); }
+            }
             if (!titleDiagLogged) {
                 titleDiagLogged = true;
                 synchronized (results) {
@@ -436,7 +451,9 @@ public class Main extends UIApplicationDelegateAdapter {
                 + " prog=" + program + " aPos=" + aPos + " uMvp=" + uMvp + "\n"
                 + glInfo + "\n"
                 + (error != null ? "ERROR: " + error + "\n"
-                        : titleDone ? "TITLE PATH - tap button, taps=" + TitleSections.tapCount() + "\n"
+                        : titleDone ? "TITLE PATH - tap Singleplayer, screen="
+                                + Step7Sections.screenName()
+                                + " taps=" + TitleSections.tapCount() + "\n"
                         : "drag to orbit\n");
         overlay.setText(text);
         if (resultsView != null && resultsVersion != shownVersion) {
@@ -533,6 +550,10 @@ public class Main extends UIApplicationDelegateAdapter {
         resultsView.setBackgroundColor(new UIColor(0, 0, 0, 0.55));
         resultsView.setFont(UIFont.getFont("Menlo", 9));
         resultsView.setEditable(false);
+        // Touches must reach the GL view: real screen buttons
+        // (SelectWorld bottom row) sit under this log strip.
+        // COPY LOGS is the way to read the full log.
+        resultsView.setUserInteractionEnabled(false);
         glView.addSubview(resultsView);
 
         // COPY LOGS: screenshot-scrolling the overlay is painful
