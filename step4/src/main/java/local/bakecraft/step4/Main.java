@@ -5,15 +5,14 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 
-import org.robovm.apple.coreanimation.CADisplayLink;
 import org.robovm.apple.coregraphics.CGPoint;
 import org.robovm.apple.coregraphics.CGRect;
 import org.robovm.apple.coregraphics.CGSize;
 import org.robovm.apple.foundation.NSAutoreleasePool;
-import org.robovm.apple.foundation.NSRunLoop;
-import org.robovm.apple.foundation.NSRunLoopMode;
 import org.robovm.apple.foundation.NSSet;
 import org.robovm.apple.glkit.GLKView;
+import org.robovm.apple.glkit.GLKViewController;
+import org.robovm.apple.glkit.GLKViewControllerDelegateAdapter;
 import org.robovm.apple.glkit.GLKViewDelegateAdapter;
 import org.robovm.apple.glkit.GLKViewDrawableDepthFormat;
 import org.robovm.apple.opengles.EAGLContext;
@@ -49,13 +48,12 @@ import java.io.FileWriter;
  */
 public class Main extends UIApplicationDelegateAdapter {
     private UIWindow window;
-    private UIViewController viewController;
+    private ChunkViewController viewController;
+    private GLKViewControllerDelegateAdapter updateDelegate;
     private ChunkGLView glView;
     private EAGLContext glContext;
     private GLKViewDelegateAdapter glDelegate;
-    private CADisplayLink.OnUpdateListener displayListener;
     private UILabel overlay;
-    private CADisplayLink displayLink;
     private boolean tickSeen, drawSeen;
     private int tickCount, drawCount;
     private String stage = "launch";
@@ -117,6 +115,15 @@ public class Main extends UIApplicationDelegateAdapter {
         public void touchesCancelled(NSSet<UITouch> touches, UIEvent event) {
             if (owner != null) owner.dragging = false;
         }
+    }
+
+    // CADisplayLink listener never ticked on the XR (ticks=0, draws=1:
+    // only the manual display() presented). GLKViewController owns its
+    // own display link inside UIKit; its delegate update callback is
+    // the canonical per-frame tick, so drive frames from there.
+    @CustomClass("ChunkViewController")
+    public static class ChunkViewController extends GLKViewController {
+        Main owner;
     }
 
     private static final String VERT =
@@ -309,8 +316,9 @@ public class Main extends UIApplicationDelegateAdapter {
 
         CGRect bounds = UIScreen.getMainScreen().getBounds();
         window = new UIWindow(bounds);
-        viewController = new UIViewController();
-        UIViewController vc = viewController;
+        viewController = new ChunkViewController();
+        viewController.owner = this;
+        ChunkViewController vc = viewController;
 
         glContext = new EAGLContext(EAGLRenderingAPI.OpenGLES3);
         if (glContext == null) glContext = new EAGLContext(EAGLRenderingAPI.OpenGLES2);
@@ -319,7 +327,7 @@ public class Main extends UIApplicationDelegateAdapter {
         glView.setDrawableDepthFormat(GLKViewDrawableDepthFormat._24);
         glView.setContentScaleFactor(UIScreen.getMainScreen().getScale());
         glView.setMultipleTouchEnabled(false);
-        // We drive presentation ourselves via CADisplayLink -> display().
+        // GLKViewController update delegate drives display() per frame.
         glView.setEnablesSetNeedsDisplay(false);
         glDelegate = new GLKViewDelegateAdapter() {
             @Override
@@ -338,7 +346,7 @@ public class Main extends UIApplicationDelegateAdapter {
             }
         };
         glView.setDelegate(glDelegate);
-        vc.getView().addSubview(glView);
+        vc.setView(glView);
 
         overlay = new UILabel(new CGRect(new CGPoint(8, 36), new CGSize(bounds.getWidth() - 16, 170)));
         overlay.setText("BakeCraft Step4 LWJGL-shim GLES no JIT\nstarting...");
@@ -347,34 +355,27 @@ public class Main extends UIApplicationDelegateAdapter {
         overlay.setNumberOfLines(0);
         overlay.setFont(UIFont.getFont("Menlo-Bold", 12));
         overlay.setUserInteractionEnabled(false);
-        vc.getView().addSubview(overlay);
+        glView.addSubview(overlay);
 
         window.setRootViewController(vc);
         window.makeKeyAndVisible();
 
-        displayListener = new CADisplayLink.OnUpdateListener() {
-            public void onUpdate(CADisplayLink link) {
+        updateDelegate = new GLKViewControllerDelegateAdapter() {
+            @Override
+            public void update(GLKViewController controller) {
                 tickCount++;
                 if (!tickSeen) {
                     tickSeen = true;
-                    overlay.setText("BakeCraft Step4 LWJGL-shim GLES no JIT\ndisplay link ticking, presenting...\n");
+                    overlay.setText("BakeCraft Step4 LWJGL-shim GLES no JIT\n"
+                            + "GLKViewController update ticking, presenting...\n");
                 }
                 glView.display();
             }
         };
-        displayLink = new CADisplayLink(displayListener);
-        // BUG FIX (XR black screen, stuck on "starting..."): the old code passed
-        // NSRunLoopMode.Default.toString(), which is the Java enum name "Default",
-        // NOT the run-loop mode string. The display link was registered in a mode
-        // named "Default" that the main run loop never runs in, so onUpdate never
-        // fired, glView.display() was never called, and GLKView never drew.
-        // The real mode string lives in the enum's NSString value
-        // (kCFRunLoopCommonModes / kCFRunLoopDefaultMode).
-        // Use the NSRunLoopMode enum overload directly (verified in the
-        // robovm-cocoatouch 2.3.24 jar) instead of hand-building the mode
-        // string from the enum's NSString value.
-        displayLink.addToRunLoop(NSRunLoop.getMain(), NSRunLoopMode.Common);
-        overlay.setText("BakeCraft Step4 LWJGL-shim GLES no JIT\nstarting... link added mode=Common\n");
+        vc.setDelegate(updateDelegate);
+        vc.setPreferredFramesPerSecond(60);
+        vc.setPaused(false);
+        overlay.setText("BakeCraft Step4 LWJGL-shim GLES no JIT\nstarting... GLKViewController 60fps\n");
         glView.display();
         return true;
     }
