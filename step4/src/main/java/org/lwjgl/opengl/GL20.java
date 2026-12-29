@@ -2,6 +2,7 @@ package org.lwjgl.opengl;
 
 import org.robovm.rt.VM;
 import org.robovm.rt.bro.Struct;
+import org.robovm.rt.bro.Bro;
 import org.robovm.rt.bro.annotation.Bridge;
 import org.robovm.rt.bro.annotation.Library;
 import org.robovm.rt.bro.annotation.Pointer;
@@ -12,6 +13,11 @@ import org.robovm.rt.bro.ptr.IntPtr;
 /** BakeCraft LWJGL shim: GL20 shaders/programs/attribs -> iOS GLES. See GL11. */
 @Library("OpenGLES")
 public final class GL20 {
+    // RoboVM Bro: @Bridge methods are NOT bound automatically. Without
+    // Bro.bind() every call throws UnsatisfiedLinkError "... not bound"
+    // (XR 2026-12-29: glViewport). CocoaTouch classes bind themselves in
+    // their own static initializers; shim classes must do the same.
+    static { Bro.bind(GL20.class); }
     private GL20() {}
 
     public static final int GL_VERTEX_SHADER = 0x8B31;

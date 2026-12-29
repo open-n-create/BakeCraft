@@ -370,9 +370,11 @@ public class Main extends UIApplicationDelegateAdapter {
         // fired, glView.display() was never called, and GLKView never drew.
         // The real mode string lives in the enum's NSString value
         // (kCFRunLoopCommonModes / kCFRunLoopDefaultMode).
-        String mode = String.valueOf(NSRunLoopMode.Common.value());
-        displayLink.addToRunLoop(NSRunLoop.getMain(), mode);
-        overlay.setText("BakeCraft Step4 LWJGL-shim GLES no JIT\nstarting... link added mode=" + mode + "\n");
+        // Use the NSRunLoopMode enum overload directly (verified in the
+        // robovm-cocoatouch 2.3.24 jar) instead of hand-building the mode
+        // string from the enum's NSString value.
+        displayLink.addToRunLoop(NSRunLoop.getMain(), NSRunLoopMode.Common);
+        overlay.setText("BakeCraft Step4 LWJGL-shim GLES no JIT\nstarting... link added mode=Common\n");
         glView.display();
         return true;
     }

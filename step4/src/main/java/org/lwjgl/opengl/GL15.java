@@ -1,5 +1,6 @@
 package org.lwjgl.opengl;
 
+import org.robovm.rt.bro.Bro;
 import org.robovm.rt.bro.annotation.Bridge;
 import org.robovm.rt.bro.annotation.Library;
 import org.robovm.rt.bro.annotation.Pointer;
@@ -10,6 +11,11 @@ import org.robovm.rt.bro.ptr.IntPtr;
 /** BakeCraft LWJGL shim: GL15 buffer objects -> iOS GLES. See GL11. */
 @Library("OpenGLES")
 public final class GL15 {
+    // RoboVM Bro: @Bridge methods are NOT bound automatically. Without
+    // Bro.bind() every call throws UnsatisfiedLinkError "... not bound"
+    // (XR 2026-12-29: glViewport). CocoaTouch classes bind themselves in
+    // their own static initializers; shim classes must do the same.
+    static { Bro.bind(GL15.class); }
     private GL15() {}
 
     public static final int GL_ARRAY_BUFFER = 0x8892;
