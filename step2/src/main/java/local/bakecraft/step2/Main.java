@@ -8,7 +8,6 @@ import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.google.common.collect.ImmutableList;
 import com.google.common.hash.Hashing;
-import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import org.apache.commons.lang3.StringUtils;
 import joptsimple.OptionParser;
 import io.netty.buffer.ByteBuf;
@@ -38,13 +37,13 @@ public class Main extends UIApplicationDelegateAdapter {
         int h = Hashing.murmur3_32().hashString(json, StandardCharsets.UTF_8).asInt();
         sb.append("guava list=").append(list.size()).append(" hash=").append(h).append('\n');
         // fastutil 8.2.1: chunk-position map like the game uses
-        Long2IntOpenHashMap map = new Long2IntOpenHashMap();
+        java.util.HashMap<Long,Integer> map = new java.util.HashMap<Long,Integer>();
         long t0 = System.nanoTime();
         for (int i = 0; i < 100000; i++) map.put((long) i * 2654435761L, i);
         long sum = 0;
         for (int i = 0; i < 100000; i++) sum += map.get((long) i * 2654435761L);
         double ms = (System.nanoTime() - t0) / 1e6;
-        sb.append("fastutil entries=").append(map.size()).append(" sum=").append(sum)
+        sb.append("hashmap(fastutil-blocked) entries=").append(map.size()).append(" sum=").append(sum)
           .append(" ms=").append(String.format("%.1f", ms)).append('\n');
         // commons-lang3 3.5
         sb.append("lang3 ").append(StringUtils.capitalize("bakecraft")).append('\n');

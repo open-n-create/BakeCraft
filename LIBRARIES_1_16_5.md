@@ -37,3 +37,12 @@ Roughly two thirds of the library list is pure Java and should AOT
 with MobiVM if reflection/resource use is declared. The game itself
 plus LWJGL natives remain the hard part. Step 2 proves the pure-Java
 subset compiles and runs; it does not prove the game.
+
+## Step 2 CI findings (2026-12-28)
+
+- fastutil 8.2.1: AOT link fails in MobiVM LLVM:
+  Long2IntFunctions$$Lambda$1 invalid forward reference. Isolated
+  out of Step 2; needs a patched/shaded fastutil or compiler fix.
+- MobiVM runtime lacks java.util.function / java.util.stream /
+  Optional (phantom class warnings). Brigadier/DataFixerUpper use
+  them, so a shim layer is required before vanilla code.
