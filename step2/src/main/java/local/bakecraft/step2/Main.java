@@ -18,7 +18,6 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.datafixers.DataFixerBuilder;
 import com.mojang.datafixers.schemas.Schema;
-import com.mojang.datafixers.schemas.SchemaFactory;
 
 import java.io.File;
 import java.io.FileWriter;
@@ -142,9 +141,10 @@ public class Main extends UIApplicationDelegateAdapter {
         }});
         section(sb, "dfu", new Section() { public String run() {
             DataFixerBuilder b = new DataFixerBuilder(2586);
-            b.addSchema(2586, new SchemaFactory() {
-                public Schema create(int versionKey, Schema parent) {
-                    return new Schema(versionKey, parent);
+            // DFU 4.0.26: addSchema(int, Function<Integer, Schema>)
+            b.addSchema(2586, new Function<Integer, Schema>() {
+                public Schema apply(Integer versionKey) {
+                    return new Schema(versionKey.intValue(), null);
                 }
             });
             // Direct executor: no thread pool / ForkJoinPool in the path.
