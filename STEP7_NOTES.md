@@ -144,3 +144,28 @@ button labels + splash + version text visible, no ERROR line.
 Desktop pre-flight exercises the same shard/RSA paths (provider
 inserted at position 1, DesktopMain calls renderText), but the XR
 run is still the proof.
+
+## Round 7: text white bars (lightmap UV overwrite), File.toPath
+
+Round 6 XR: panorama clean and rotating, but button/splash/version
+text drew as solid white/yellow bars; first-frame diag showed
+`uv0=240.0,240.0`. 240,240 is the full-bright lightmap coordinate:
+vanilla POSITION_COLOR_TEX_LIGHTMAP setup sets texcoord array unit 0
+= glyph UV floats, then unit 2 = lightmap shorts, and the FF shim had
+one shared texcoord pointer, so the lightmap overwrote the UVs and
+every glyph sampled a single white texel. Fix: per-unit texcoord
+pointer state (8 units), `glClientActiveTexture` tracked separately
+from the active texture unit (conflating them also made later unit-0
+texture binds get ignored), FF draw reads unit 0, bound textures
+tracked per unit. Desktop pre-flight now asserts the last renderText
+draw's uv0 is normalized and exits 1 otherwise.
+
+Minecraft.<init> then stopped at `File.toPath()` NoSuchMethodError
+(SourceFile:496) - RoboVM's File has no NIO bridge. Call sites are
+rewritten to `bakecraft.shim.Java8.toPath(File)` returning our
+`java.nio.file.Paths.get(file.getPath())`, same pattern as the
+wrapper hashCode / codePoints rewrites.
+
+Expected on XR: Singleplayer/Multiplayer/Options labels, splash and
+version text readable over the panorama, first-frame uv0 within
+[0,1], Minecraft.<init> past File.toPath to wherever it stops next.

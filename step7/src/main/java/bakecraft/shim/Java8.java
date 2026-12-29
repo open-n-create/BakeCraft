@@ -35,6 +35,13 @@ import java.util.stream.StreamSupport;
 public final class Java8 {
     private Java8() {}
 
+    // File.toPath() is Java 7 NIO; RoboVM's File lacks it (XR round 6:
+    // Minecraft.<init> NoSuchMethodError at SourceFile:496). Call sites
+    // are rewritten here; our java.nio.file.Paths provides the Path.
+    public static java.nio.file.Path toPath(java.io.File file) {
+        return java.nio.file.Paths.get(file.getPath());
+    }
+
     // ThreadLocal.withInitial is Java 8; vanilla Block.<clinit> uses it.
     public static <T> ThreadLocal<T> withInitial(
             final Supplier<? extends T> supplier) {

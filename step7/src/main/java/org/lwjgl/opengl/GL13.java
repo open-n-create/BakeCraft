@@ -8,6 +8,6 @@ public final class GL13 {
         GL11.setActiveUnit(unit);
         if (GlNative.available) GlNative.glActiveTexture(unit);
     }
-    public static void glClientActiveTexture(int unit) { GL11.setActiveUnit(unit); }
+    public static void glClientActiveTexture(int unit) { GL11.setClientActiveUnit(unit); }
     public static void glMultiTexCoord2f(int target, float s, float t) {}
 }

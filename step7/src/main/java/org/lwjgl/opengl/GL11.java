@@ -92,7 +92,8 @@ public final class GL11 {
     private static boolean texEnabled, alphaEnabled;
     private static int alphaFunc = GL_ALWAYS;
     private static float alphaRef;
-    private static int boundTexture, activeUnit;
+    private static int boundTexture, activeUnit, clientUnit;
+    private static final int[] boundTextures = new int[8];
     private static final int[] viewport = {0, 0, 854, 480};
     private static long drawCalls, verticesDrawn;
     public static long drawCallCount() { return drawCalls; }
@@ -103,7 +104,13 @@ public final class GL11 {
     }
     private static final PointerState vertexPtr = new PointerState();
     private static final PointerState colorPtr = new PointerState();
-    private static final PointerState texPtr = new PointerState();
+    // One texcoord array per client-active texture unit. Vanilla
+    // POSITION_COLOR_TEX_LIGHTMAP (font text) sets unit 0 = glyph UVs
+    // (floats) then unit 2 = lightmap shorts (240,240); a single shared
+    // pointer meant the lightmap overwrote the UVs and every glyph
+    // sampled one white texel (XR round 6 white bars, uv0=240,240).
+    private static final PointerState[] texPtrs = new PointerState[8];
+    static { for (int i = 0; i < texPtrs.length; i++) texPtrs[i] = new PointerState(); }
     private static final PointerState normalPtr = new PointerState();
 
     private static float[] identity() {
@@ -290,7 +297,9 @@ public final class GL11 {
         for (int i = 0; i < textures.length; i++) textures[i] = glGenTextures();
     }
     public static void glBindTexture(int target, int texture) {
-        if (activeUnit == 0) boundTexture = texture;
+        if (activeUnit >= 0 && activeUnit < boundTextures.length)
+            boundTextures[activeUnit] = texture;
+        boundTexture = boundTextures[0];
         if (GlNative.available) GlNative.glBindTexture(target, texture);
     }
     public static void glDeleteTextures(int texture) {
@@ -370,6 +379,13 @@ public final class GL11 {
     public static void glGetTexImage(int target, int level, int format, int type, long pixels) {}
     public static int glGetTexLevelParameteri(int target, int level, int pname) { return 0; }
     static void setActiveUnit(int unit) { activeUnit = unit - GL_TEXTURE0; }
+    // Client-active unit is separate state from the active texture
+    // unit; conflating them also made later unit-0 binds get ignored
+    // (VertexFormat setup leaves client unit at 2 for lightmap).
+    static void setClientActiveUnit(int unit) {
+        int u = unit - GL_TEXTURE0;
+        clientUnit = u >= 0 && u < texPtrs.length ? u : 0;
+    }
     static int boundTextureId() { return boundTexture; }
 
     // ---- client arrays + draw ----
@@ -377,7 +393,7 @@ public final class GL11 {
     public static void glDisableClientState(int array) { pointerFor(array).enabled = false; }
     private static PointerState pointerFor(int array) {
         if (array == GL_COLOR_ARRAY) return colorPtr;
-        if (array == GL_TEXTURE_COORD_ARRAY) return texPtr;
+        if (array == GL_TEXTURE_COORD_ARRAY) return texPtrs[clientUnit];
         if (array == GL_NORMAL_ARRAY) return normalPtr;
         return vertexPtr;
     }
@@ -388,7 +404,8 @@ public final class GL11 {
         colorPtr.size = size; colorPtr.type = type; colorPtr.stride = stride; colorPtr.address = pointer;
     }
     public static void glTexCoordPointer(int size, int type, int stride, long pointer) {
-        texPtr.size = size; texPtr.type = type; texPtr.stride = stride; texPtr.address = pointer;
+        PointerState p = texPtrs[clientUnit];
+        p.size = size; p.type = type; p.stride = stride; p.address = pointer;
     }
     public static void glNormalPointer(int type, int stride, long pointer) {
         normalPtr.size = 3; normalPtr.type = type; normalPtr.stride = stride; normalPtr.address = pointer;
@@ -533,6 +550,7 @@ public final class GL11 {
             indices = new int[count];
             for (int i = 0; i < count; i++) indices[i] = first + i;
         }
+        PointerState texPtr = texPtrs[0]; // FF shader samples unit 0 only
         float[] verts = new float[indices.length * 9];
         for (int i = 0; i < indices.length; i++) {
             int idx = indices[i], o = i * 9;

@@ -22,7 +22,24 @@ public final class DesktopMain {
         TitleSections.renderTitle(427, 240);
         Step7Sections.renderText(427, 240, 1.0);
         System.out.println("title renderTitle desktop drawCalls=" + org.lwjgl.opengl.GL11.drawCallCount());
-        System.out.println("title renderTitle desktop " + org.lwjgl.opengl.GL11.ffDiag());
+        String diag = org.lwjgl.opengl.GL11.ffDiag();
+        System.out.println("title renderTitle desktop " + diag);
+        // Round 6 XR: text drew as white bars because the lightmap
+        // texcoord array (240,240) overwrote glyph UVs in the FF shim.
+        // Last draw here is renderText, so its uv0 must be normalized.
+        try {
+            String uv = diag.substring(diag.indexOf("uv0=") + 4);
+            uv = uv.substring(0, uv.indexOf(' '));
+            String[] parts = uv.split(",");
+            double u = Double.parseDouble(parts[0]);
+            double v = Double.parseDouble(parts[1]);
+            if (u < 0 || u > 1 || v < 0 || v > 1)
+                throw new IllegalStateException("text uv0 not normalized: " + uv);
+            System.out.println("title renderText uv0 normalized ok " + uv);
+        } catch (RuntimeException e) {
+            System.out.println("FAIL desktop text uv check: " + e);
+            System.exit(1);
+        }
         System.out.println("BakeCraft Step 7 desktop pre-flight done");
         // Minecraft.<init> probe / Util executors may leave non-daemon
         // threads behind; the pre-flight verdict is already printed.

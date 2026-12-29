@@ -886,6 +886,13 @@ class RewriteMethodVisitor extends MethodVisitor {
         // method match (desktop pre-flight NoSuchMethodError in
         // DetectedVersion). Retarget to the shim helper; the
         // ClassRemapper then rewrites java/time in the descriptor.
+        // File.toPath(): RoboVM File has no NIO bridge (XR round 6
+        // Minecraft.<init> NoSuchMethodError). Receiver becomes arg.
+        if (owner == 'java/io/File' && name == 'toPath' &&
+                desc == '()Ljava/nio/file/Path;') {
+            return ['bakecraft/shim/Java8', 'toPath',
+                    '(Ljava/io/File;)Ljava/nio/file/Path;']
+        }
         if (owner == 'java/util/Date' && name == 'from' &&
                 desc == '(Ljava/time/Instant;)Ljava/util/Date;') {
             return ['bakecraft/shim/time/Instants', 'dateFrom', desc]
