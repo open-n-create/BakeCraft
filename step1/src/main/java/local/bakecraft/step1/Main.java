@@ -1,7 +1,6 @@
 package local.bakecraft.step1;
 
 import org.robovm.apple.coregraphics.CGRect;
-import org.robovm.apple.foundation.Foundation;
 import org.robovm.apple.foundation.NSAutoreleasePool;
 import org.robovm.apple.uikit.NSTextAlignment;
 import org.robovm.apple.uikit.UIApplication;
@@ -30,7 +29,7 @@ public class Main extends UIApplicationDelegateAdapter {
         String text = "BakeCraft Step 1\nJava AOT via MobiVM\nNo JVM, no JIT\nsum=" + sum + "\nloopMs=" + ms;
 
         try {
-            File docs = new File(Foundation.NSHomeDirectory(), "Documents");
+            File docs = new File(System.getProperty("user.home"), "Documents");
             docs.mkdirs();
             FileWriter w = new FileWriter(new File(docs, "result.txt"));
             w.write(text + "\n");
