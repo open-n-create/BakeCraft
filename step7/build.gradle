@@ -1,0 +1,1839 @@
+// BakeCraft Step 6: real vanilla 1.16.5 classes AOT.
+//
+// Pipeline, in order:
+// 0. fetchVanilla + remapVanilla (new in Step 6): download Mojang's
+//    official 1.16.5 client jar + official client mappings from Mojang's
+//    piston servers AT BUILD TIME (SHA-1 pinned + verified), remap the
+//    obfuscated classes to official names with ASM, and keep only the
+//    classes + version.json. The game jar/classes/assets are NEVER
+//    committed to the repo and no assets/data are bundled; the IPA is a
+//    personal test build, not a distribution of the game.
+// 1. Lambda desugar (Step 3, XR-proven): invokedynamic LambdaMetafactory
+//    sites become synthetic classes so RoboVM never generates the
+//    $$Lambda classes that broke its linker. Vanilla code is full of
+//    lambdas, so this is what makes game classes AOT-able at all.
+// 2. Java 8 shim remap (Step 2/3, XR-proven): java.util.function /
+//    stream / Optional and Java 8 default methods remapped onto the
+//    streamsupport backport renamed bakecraft.shim.*.
+//
+// The transformed fat jar (vanilla classes + exact 1.16.5 libraries) is
+// what RoboVM tree-shakes and AOT-compiles. Entry: local.bakecraft.step7
+// .Main (Step 4 GL chunk + overlay) calling VanillaSections, which runs
+// SharedConstants, NBT, chat, Bootstrap registry population, block
+// states, item stacks and data fixers - the bootstrap the real client
+// runs before opening a window. Not the title screen: no Blaze3D, no
+// assets, no GLFW window from vanilla code.
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.ClassWriter
+import org.objectweb.asm.Handle
+import org.objectweb.asm.MethodVisitor
+import org.objectweb.asm.Opcodes
+import org.objectweb.asm.Type
+import org.objectweb.asm.commons.ClassRemapper
+import org.objectweb.asm.commons.Remapper
+import org.objectweb.asm.tree.ClassNode
+import org.objectweb.asm.tree.FieldInsnNode
+import org.objectweb.asm.tree.InsnList
+import org.objectweb.asm.tree.InsnNode
+import org.objectweb.asm.tree.InvokeDynamicInsnNode
+import org.objectweb.asm.tree.MethodInsnNode
+import org.objectweb.asm.tree.TypeInsnNode
+import org.objectweb.asm.tree.VarInsnNode
+
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
+import java.security.MessageDigest
+import groovy.json.JsonSlurper
+
+buildscript {
+    repositories { mavenCentral() }
+    dependencies {
+        classpath 'com.mobidevelop.robovm:robovm-gradle-plugin:2.3.24'
+        classpath 'org.ow2.asm:asm:9.6'
+        classpath 'org.ow2.asm:asm-commons:9.6'
+        classpath 'org.ow2.asm:asm-tree:9.6'
+    }
+}
+apply plugin: 'java'
+apply plugin: 'robovm'
+repositories {
+    mavenCentral()
+    maven { url 'https://libraries.minecraft.net/' }
+}
+sourceCompatibility = 1.8
+targetCompatibility = 1.8
+
+// ---------------------------------------------------------------------------
+// Pass 1: lambda desugar
+// ---------------------------------------------------------------------------
+class LambdaDesugar {
+    static int totalDesugared = 0
+    // internal name -> [superclass, interfaces...], recorded for every
+    // class in sweep 1 so stack-map frames can merge to a real common
+    // supertype. Merging everything to java/lang/Object (Step 3) breaks
+    // JVM verification when the merged value is returned as a subtype
+    // (guava ImmutableMap.createKeySet: Object not assignable to
+    // ImmutableSet) and is needlessly imprecise for RoboVM too.
+    static Map<String, List<String>> hierarchy = [:]
+    static Set<String> interfaces = new HashSet<String>()
+    static Map<String, Set<String>> declaredMethods = [:]
+
+    static void recordHierarchy(byte[] bytes) {
+        ClassReader cr = new ClassReader(bytes)
+        List<String> parents = []
+        if (cr.superName != null) parents.add(cr.superName)
+        if (cr.interfaces != null) parents.addAll(cr.interfaces)
+        hierarchy[cr.className] = parents
+        if ((cr.access & Opcodes.ACC_INTERFACE) != 0) {
+            interfaces.add(cr.className)
+        }
+        final Set<String> methods = new HashSet<String>()
+        cr.accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            MethodVisitor visitMethod(int access, String name, String desc,
+                                      String signature, String[] exceptions) {
+                methods.add(name + desc)
+                return null
+            }
+        }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG |
+           ClassReader.SKIP_FRAMES)
+        declaredMethods[cr.className] = methods
+    }
+
+    // True if owner or an intermediate ancestor (below the Java 8
+    // interface itself) declares name+desc, i.e. a real override exists
+    // and a call through the concrete class must not be rewritten to
+    // the default-method helper. JDK classes reflect on the build JVM.
+    static boolean declaresMethod(String owner, String name, String desc) {
+        Set<String> seen = new HashSet<String>()
+        List<String> queue = [owner]
+        while (!queue.isEmpty()) {
+            String cur = queue.remove(0)
+            if (!seen.add(cur)) continue
+            // Skip only the Java 8 interfaces themselves; intermediate
+            // interfaces like ConcurrentMap declare real methods
+            // (putIfAbsent since Java 5) that must not be rewritten.
+            if (cur in ['java/util/Map', 'java/util/Collection',
+                        'java/util/List', 'java/util/Set', 'java/util/Queue',
+                        'java/util/Deque', 'java/util/SortedSet',
+                        'java/util/NavigableSet', 'java/lang/Iterable']) {
+                continue
+            }
+            Set<String> methods = declaredMethods[cur]
+            if (methods != null) {
+                if (methods.contains(name + desc)) return true
+            } else {
+                try {
+                    Class c = Class.forName(cur.replace('/', '.'), false,
+                        LambdaDesugar.class.classLoader)
+                    for (java.lang.reflect.Method m : c.declaredMethods) {
+                        if (m.name == name &&
+                                Type.getMethodDescriptor(m) == desc) return true
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            queue.addAll(parentsOf(cur))
+        }
+        return false
+    }
+
+    static List<String> parentsOf(String name) {
+        List<String> p = hierarchy[name]
+        if (p != null) return p
+        // JDK classes are not in the jars; reflect on the build JVM.
+        try {
+            Class c = Class.forName(name.replace('/', '.'), false,
+                LambdaDesugar.class.classLoader)
+            List<String> out = []
+            if (c.superclass != null) {
+                out.add(c.superclass.name.replace('.', '/'))
+            }
+            c.interfaces.each { out.add(it.name.replace('.', '/')) }
+            hierarchy[name] = out
+            return out
+        } catch (Throwable ignored) {
+            hierarchy[name] = []
+            return []
+        }
+    }
+
+    static boolean isSubtype(String sub, String sup) {
+        if (sub == sup) return true
+        Set<String> seen = new HashSet<String>()
+        List<String> queue = [sub]
+        while (!queue.isEmpty()) {
+            String cur = queue.remove(0)
+            if (!seen.add(cur)) continue
+            for (String parent : parentsOf(cur)) {
+                if (parent == sup) return true
+                queue.add(parent)
+            }
+        }
+        return false
+    }
+
+    static String commonSuperClass(String a, String b) {
+        if (a == b) return a
+        if (isSubtype(a, b)) return b
+        if (isSubtype(b, a)) return a
+        // Walk a's ancestors breadth-first for the nearest one that is
+        // also a supertype of b.
+        Set<String> seen = new HashSet<String>()
+        List<String> queue = new ArrayList<String>(parentsOf(a))
+        while (!queue.isEmpty()) {
+            String cur = queue.remove(0)
+            if (!seen.add(cur)) continue
+            if (isSubtype(b, cur)) return cur
+            queue.addAll(parentsOf(cur))
+        }
+        return 'java/lang/Object'
+    }
+
+    private static boolean mentionsLambda(byte[] bytes) {
+        // Cheap pre-filter so we only tree-parse classes that can contain
+        // a LambdaMetafactory bootstrap (372 of fastutil's 10772 classes).
+        byte[] needle = 'LambdaMetafactory'.getBytes('UTF-8')
+        outer:
+        for (int i = 0; i + needle.length <= bytes.length; i++) {
+            for (int j = 0; j < needle.length; j++) {
+                if (bytes[i + j] != needle[j]) continue outer
+            }
+            return true
+        }
+        return false
+    }
+
+    // First sweep: record every lambda implementation target so private
+    // synthetic bodies can be widened before generated classes call them.
+    static void collect(byte[] bytes, Set<String> widenMethods,
+                        Set<String> widenFields, Set<String> widenClasses) {
+        if (!mentionsLambda(bytes)) return
+        ClassNode cn = new ClassNode()
+        new ClassReader(bytes).accept(cn, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES)
+        cn.methods.each { mn ->
+            if (mn.instructions == null) return
+            mn.instructions.toArray().each { node ->
+                if (node instanceof InvokeDynamicInsnNode &&
+                        node.bsm.owner == 'java/lang/invoke/LambdaMetafactory') {
+                    Handle impl = (Handle) node.bsmArgs[1]
+                    if (impl.tag >= Opcodes.H_GETFIELD && impl.tag <= Opcodes.H_PUTSTATIC) {
+                        widenFields.add(impl.owner + '.' + impl.name + ':' + impl.desc)
+                    } else {
+                        widenMethods.add(impl.owner + '.' + impl.name + impl.desc)
+                    }
+                    if (impl.owner != cn.name) widenClasses.add(impl.owner)
+                }
+            }
+        }
+    }
+
+    private static ClassWriter frameWriter() {
+        // Library classes reference types that are not on the build
+        // classpath (JDK 8 APIs, optional deps), so common-superclass
+        // resolution uses the sweep-1 hierarchy index (plus build-JVM
+        // reflection for JDK types) instead of class loading.
+        return new ClassWriter(ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS) {
+            @Override
+            protected String getCommonSuperClass(String a, String b) {
+                return LambdaDesugar.commonSuperClass(a, b)
+            }
+        }
+    }
+
+    private static final Map<String, String> WRAPPERS = [
+        'Z': 'java/lang/Boolean', 'B': 'java/lang/Byte',
+        'C': 'java/lang/Character', 'S': 'java/lang/Short',
+        'I': 'java/lang/Integer', 'J': 'java/lang/Long',
+        'F': 'java/lang/Float', 'D': 'java/lang/Double']
+    private static final Map<String, String> UNBOX = [
+        'Z': 'booleanValue', 'B': 'byteValue', 'C': 'charValue',
+        'S': 'shortValue', 'I': 'intValue', 'J': 'longValue',
+        'F': 'floatValue', 'D': 'doubleValue']
+
+    private static boolean isIntLike(Type t) {
+        return t.sort == Type.BOOLEAN || t.sort == Type.BYTE ||
+               t.sort == Type.CHAR || t.sort == Type.SHORT || t.sort == Type.INT
+    }
+
+    private static void numericConvert(MethodVisitor mv, Type from, Type to) {
+        if (isIntLike(from)) {
+            if (to.sort == Type.LONG) mv.visitInsn(Opcodes.I2L)
+            else if (to.sort == Type.FLOAT) mv.visitInsn(Opcodes.I2F)
+            else if (to.sort == Type.DOUBLE) mv.visitInsn(Opcodes.I2D)
+        } else if (from.sort == Type.LONG) {
+            if (isIntLike(to)) mv.visitInsn(Opcodes.L2I)
+            else if (to.sort == Type.FLOAT) mv.visitInsn(Opcodes.L2F)
+            else if (to.sort == Type.DOUBLE) mv.visitInsn(Opcodes.L2D)
+        } else if (from.sort == Type.FLOAT) {
+            if (isIntLike(to)) mv.visitInsn(Opcodes.F2I)
+            else if (to.sort == Type.LONG) mv.visitInsn(Opcodes.F2L)
+            else if (to.sort == Type.DOUBLE) mv.visitInsn(Opcodes.F2D)
+        } else if (from.sort == Type.DOUBLE) {
+            if (isIntLike(to)) mv.visitInsn(Opcodes.D2I)
+            else if (to.sort == Type.LONG) mv.visitInsn(Opcodes.D2L)
+            else if (to.sort == Type.FLOAT) mv.visitInsn(Opcodes.D2F)
+        }
+        if (to.sort == Type.BYTE) mv.visitInsn(Opcodes.I2B)
+        else if (to.sort == Type.CHAR) mv.visitInsn(Opcodes.I2C)
+        else if (to.sort == Type.SHORT) mv.visitInsn(Opcodes.I2S)
+    }
+
+    // Emit a lambda-conversion from one stack type to another:
+    // cast / box / unbox / primitive widen-narrow as needed.
+    private static void convert(MethodVisitor mv, Type from, Type to) {
+        if (from.descriptor == to.descriptor) return
+        if (to.sort == Type.VOID) {
+            mv.visitInsn(from.size == 2 ? Opcodes.POP2 : Opcodes.POP)
+            return
+        }
+        boolean fromPrim = from.sort >= Type.BOOLEAN && from.sort <= Type.DOUBLE
+        boolean toPrim = to.sort >= Type.BOOLEAN && to.sort <= Type.DOUBLE
+        if (fromPrim && toPrim) {
+            numericConvert(mv, from, to)
+        } else if (fromPrim) {
+            String wrapper = WRAPPERS[from.descriptor]
+            mv.visitMethodInsn(Opcodes.INVOKESTATIC, wrapper, 'valueOf',
+                '(' + from.descriptor + ')L' + wrapper + ';', false)
+            if (to.sort == Type.OBJECT && to.internalName != wrapper &&
+                    to.internalName != 'java/lang/Object') {
+                mv.visitTypeInsn(Opcodes.CHECKCAST, to.internalName)
+            }
+        } else if (toPrim) {
+            String wrapper = WRAPPERS[to.descriptor]
+            if (from.sort != Type.OBJECT || from.internalName != wrapper) {
+                mv.visitTypeInsn(Opcodes.CHECKCAST, wrapper)
+            }
+            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, wrapper, UNBOX[to.descriptor],
+                '()' + to.descriptor, false)
+        } else {
+            String target = to.sort == Type.ARRAY ? to.descriptor : to.internalName
+            String source = from.sort == Type.ARRAY ? from.descriptor : from.internalName
+            if (target != source && target != 'java/lang/Object') {
+                mv.visitTypeInsn(Opcodes.CHECKCAST, target)
+            }
+        }
+    }
+
+    // Build the synthetic SAM-implementation class for one call site.
+    private static byte[] generate(String genName, InvokeDynamicInsnNode node) {
+        Type indyType = Type.getMethodType(node.desc)
+        Type[] captures = indyType.argumentTypes
+        String samInterface = indyType.returnType.internalName
+        Type samType = (Type) node.bsmArgs[0]
+        Handle impl = (Handle) node.bsmArgs[1]
+
+        ClassWriter cw = frameWriter()
+        cw.visit(Opcodes.V1_8, Opcodes.ACC_FINAL | Opcodes.ACC_SYNTHETIC,
+                 genName, null, 'java/lang/Object', [samInterface] as String[])
+        captures.eachWithIndex { Type t, int i ->
+            cw.visitField(Opcodes.ACC_PRIVATE | Opcodes.ACC_FINAL,
+                          'capture' + i, t.descriptor, null, null).visitEnd()
+        }
+        // Constructor storing captures.
+        String ctorDesc = '(' + captures.collect { it.descriptor }.join('') + ')V'
+        MethodVisitor init = cw.visitMethod(Opcodes.ACC_PUBLIC, '<init>',
+            ctorDesc, null, null)
+        init.visitCode()
+        init.visitVarInsn(Opcodes.ALOAD, 0)
+        init.visitMethodInsn(Opcodes.INVOKESPECIAL, 'java/lang/Object', '<init>', '()V', false)
+        int slot = 1
+        captures.eachWithIndex { Type t, int i ->
+            init.visitVarInsn(Opcodes.ALOAD, 0)
+            init.visitVarInsn(t.getOpcode(Opcodes.ILOAD), slot)
+            init.visitFieldInsn(Opcodes.PUTFIELD, genName, 'capture' + i, t.descriptor)
+            slot += t.size
+        }
+        init.visitInsn(Opcodes.RETURN)
+        init.visitMaxs(0, 0)
+        init.visitEnd()
+
+        // SAM method: values are captures followed by SAM arguments,
+        // converted to the implementation's parameter types.
+        MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, node.name,
+                                          samType.descriptor, null, null)
+        mv.visitCode()
+        List values = []   // [loadClosure, Type]
+        captures.eachWithIndex { Type t, int i ->
+            final int idx = i
+            final Type ct = t
+            values.add([{ MethodVisitor m ->
+                m.visitVarInsn(Opcodes.ALOAD, 0)
+                m.visitFieldInsn(Opcodes.GETFIELD, genName, 'capture' + idx, ct.descriptor)
+            }, t])
+        }
+        int argSlot = 1
+        samType.argumentTypes.each { Type t ->
+            final int s = argSlot
+            final Type at = t
+            values.add([{ MethodVisitor m ->
+                m.visitVarInsn(at.getOpcode(Opcodes.ILOAD), s)
+            }, t])
+            argSlot += t.size
+        }
+
+        Type implReturn
+        if (impl.tag == Opcodes.H_NEWINVOKESPECIAL) {
+            Type[] params = Type.getArgumentTypes(impl.desc)
+            mv.visitTypeInsn(Opcodes.NEW, impl.owner)
+            mv.visitInsn(Opcodes.DUP)
+            values.eachWithIndex { v, int i ->
+                v[0](mv); convert(mv, (Type) v[1], params[i])
+            }
+            mv.visitMethodInsn(Opcodes.INVOKESPECIAL, impl.owner, '<init>', impl.desc, false)
+            implReturn = Type.getObjectType(impl.owner)
+        } else if (impl.tag >= Opcodes.H_GETFIELD && impl.tag <= Opcodes.H_PUTSTATIC) {
+            Type fieldType = Type.getType(impl.desc)
+            if (impl.tag == Opcodes.H_GETFIELD || impl.tag == Opcodes.H_PUTFIELD) {
+                values[0][0](mv)
+                convert(mv, (Type) values[0][1], Type.getObjectType(impl.owner))
+                if (impl.tag == Opcodes.H_PUTFIELD) {
+                    values[1][0](mv); convert(mv, (Type) values[1][1], fieldType)
+                }
+            } else if (impl.tag == Opcodes.H_PUTSTATIC) {
+                values[0][0](mv); convert(mv, (Type) values[0][1], fieldType)
+            }
+            int op = [Opcodes.GETFIELD, Opcodes.GETSTATIC,
+                      Opcodes.PUTFIELD, Opcodes.PUTSTATIC][impl.tag - Opcodes.H_GETFIELD]
+            mv.visitFieldInsn(op, impl.owner, impl.name, impl.desc)
+            implReturn = (impl.tag == Opcodes.H_GETFIELD || impl.tag == Opcodes.H_GETSTATIC) ?
+                fieldType : Type.VOID_TYPE
+        } else {
+            Type[] params = Type.getArgumentTypes(impl.desc)
+            boolean instance = impl.tag != Opcodes.H_INVOKESTATIC
+            values.eachWithIndex { v, int i ->
+                v[0](mv)
+                if (instance && i == 0) {
+                    convert(mv, (Type) v[1], Type.getObjectType(impl.owner))
+                } else {
+                    convert(mv, (Type) v[1], params[instance ? i - 1 : i])
+                }
+            }
+            int op
+            // A lambda body declared in an interface (FormattedText,
+            // DSL) is invoked with an InterfaceMethodref even for
+            // static/special handles; a plain Methodref is an
+            // IncompatibleClassChangeError on the JVM.
+            boolean iface = LambdaDesugar.interfaces.contains(impl.owner)
+            switch (impl.tag) {
+                case Opcodes.H_INVOKESTATIC: op = Opcodes.INVOKESTATIC; break
+                case Opcodes.H_INVOKEVIRTUAL: op = Opcodes.INVOKEVIRTUAL; break
+                case Opcodes.H_INVOKEINTERFACE:
+                    op = Opcodes.INVOKEINTERFACE; iface = true; break
+                default:
+                    // H_INVOKESPECIAL: private instance lambda bodies
+                    // (1,121 in vanilla) and private method refs (138).
+                    // invokespecial from the generated class fails JVM
+                    // verification ("current class isn't assignable to
+                    // reference class") - LambdaMetafactory would spin
+                    // a nestmate, we cannot. The impl was widened to
+                    // public in sweep 1, so dispatch virtually instead.
+                    // Private methods are not overridable and lambda$
+                    // names cannot collide with subclass methods, so
+                    // virtual dispatch reaches the same body.
+                    op = iface ? Opcodes.INVOKEINTERFACE
+                               : Opcodes.INVOKEVIRTUAL
+                    break
+            }
+            mv.visitMethodInsn(op, impl.owner, impl.name, impl.desc, iface)
+            implReturn = Type.getReturnType(impl.desc)
+        }
+        if (implReturn.sort == Type.VOID && samType.returnType.sort != Type.VOID) {
+            // SAM wants a value but impl returns none: only legal for
+            // void-compatible lambdas, which have void SAM too. Push null/0
+            // defensively rather than emitting an invalid stack.
+            if (samType.returnType.sort == Type.OBJECT ||
+                    samType.returnType.sort == Type.ARRAY) {
+                mv.visitInsn(Opcodes.ACONST_NULL)
+            } else {
+                mv.visitInsn(Opcodes.ICONST_0)
+                convert(mv, Type.INT_TYPE, samType.returnType)
+            }
+        } else if (implReturn.sort != Type.VOID) {
+            convert(mv, implReturn, samType.returnType)
+        }
+        mv.visitInsn(samType.returnType.getOpcode(Opcodes.IRETURN))
+        mv.visitMaxs(0, 0)
+        mv.visitEnd()
+        cw.visitEnd()
+        return cw.toByteArray()
+    }
+
+    // Returns [hostBytes, Map<genName, genBytes>] or null if untouched.
+    static List transform(byte[] bytes, Set<String> widenMethods,
+                          Set<String> widenFields, Set<String> widenClasses) {
+        boolean hasLambda = mentionsLambda(bytes)
+        ClassNode cn = new ClassNode()
+        new ClassReader(bytes).accept(cn, 0)
+        boolean changed = false
+        if (widenClasses.contains(cn.name) &&
+                (cn.access & (Opcodes.ACC_PRIVATE | Opcodes.ACC_PROTECTED)) != 0) {
+            cn.access = (cn.access & ~(Opcodes.ACC_PRIVATE | Opcodes.ACC_PROTECTED)) |
+                        Opcodes.ACC_PUBLIC
+            changed = true
+        }
+        cn.methods.each { mn ->
+            String key = cn.name + '.' + mn.name + mn.desc
+            if (widenMethods.contains(key) &&
+                    (mn.access & (Opcodes.ACC_PRIVATE | Opcodes.ACC_PROTECTED)) != 0) {
+                mn.access = (mn.access & ~(Opcodes.ACC_PRIVATE | Opcodes.ACC_PROTECTED)) |
+                            Opcodes.ACC_PUBLIC
+                changed = true
+            }
+        }
+        cn.fields.each { fn ->
+            String key = cn.name + '.' + fn.name + ':' + fn.desc
+            if (widenFields.contains(key) &&
+                    (fn.access & (Opcodes.ACC_PRIVATE | Opcodes.ACC_PROTECTED)) != 0) {
+                fn.access = (fn.access & ~(Opcodes.ACC_PRIVATE | Opcodes.ACC_PROTECTED)) |
+                            Opcodes.ACC_PUBLIC
+                changed = true
+            }
+        }
+        Map<String, byte[]> generated = [:]
+        if (hasLambda) {
+            int counter = 0
+            cn.methods.each { mn ->
+                if (mn.instructions == null) return
+                mn.instructions.toArray().each { node ->
+                    if (node instanceof InvokeDynamicInsnNode &&
+                            node.bsm.owner == 'java/lang/invoke/LambdaMetafactory') {
+                        String genName = cn.name + '$BakeLambda$' + (counter++)
+                        generated[genName] = generate(genName, node)
+                        Type indyType = Type.getMethodType(node.desc)
+                        Type[] captures = indyType.argumentTypes
+                        int[] slots = new int[captures.length]
+                        int next = mn.maxLocals
+                        captures.eachWithIndex { Type t, int i ->
+                            slots[i] = next; next += t.size
+                        }
+                        mn.maxLocals = next
+                        InsnList repl = new InsnList()
+                        for (int i = captures.length - 1; i >= 0; i--) {
+                            repl.add(new VarInsnNode(
+                                captures[i].getOpcode(Opcodes.ISTORE), slots[i]))
+                        }
+                        repl.add(new TypeInsnNode(Opcodes.NEW, genName))
+                        repl.add(new InsnNode(Opcodes.DUP))
+                        captures.eachWithIndex { Type t, int i ->
+                            repl.add(new VarInsnNode(t.getOpcode(Opcodes.ILOAD), slots[i]))
+                        }
+                        String initDesc = '(' +
+                            captures.collect { it.descriptor }.join('') + ')V'
+                        repl.add(new MethodInsnNode(Opcodes.INVOKESPECIAL,
+                            genName, '<init>', initDesc, false))
+                        mn.instructions.insertBefore(node, repl)
+                        mn.instructions.remove(node)
+                        changed = true
+                        totalDesugared++
+                    }
+                }
+            }
+        }
+        if (!changed) return null
+        ClassWriter cw = frameWriter()
+        cn.accept(cw)
+        return [cw.toByteArray(), generated]
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pass 2: Java 8 shim remap (Step 2 design, XR-proven)
+// ---------------------------------------------------------------------------
+class ShimRemapper extends Remapper {
+    static String mapName(String n) {
+        def prefixes = [
+            'java8/util/function/'   : 'bakecraft/shim/function/',
+            'java8/util/stream/'     : 'bakecraft/shim/stream/',
+            'java8/util/concurrent/' : 'bakecraft/shim/concurrent/',
+            'java8/util/'            : 'bakecraft/shim/',
+            'java8/lang/'            : 'bakecraft/shim/lang/',
+            'java/util/function/'    : 'bakecraft/shim/function/',
+            'java/util/stream/'      : 'bakecraft/shim/stream/',
+            // RoboVM's runtime has no java.time at all (XR Step 6:
+            // NoClassDefFoundError java/time/Duration in
+            // SharedConstants.<clinit> cascaded into every bootstrap
+            // section). Remap onto the bakecraft.shim.time surface
+            // audited from the fat jar (Duration/Instant/LocalDate/
+            // LocalDateTime/ZonedDateTime/ChronoField/formatter).
+            'java/time/'             : 'bakecraft/shim/time/',
+            // RoboVM java.lang.invoke is empty stubs (lookup() missing,
+            // XR Step 6). Remap onto bakecraft.shim.invoke; the
+            // signature-polymorphic invoke/invokeExact call sites are
+            // rewritten to typed helpers in RewriteMethodVisitor.
+            'java/lang/invoke/'      : 'bakecraft/shim/invoke/',
+            // RoboVM's runtime bundles an old Android httpclient under
+            // org.apache.http.* and it shadows vanilla's 4.3.3 classes
+            // (XR: URLEncodedUtils.encPath NoSuchMethod). Rename ours.
+            'org/apache/http/'       : 'bakecraft/http/',
+            // Same shadow trap (verified in robovm-rt 2.3.24 jar): the
+            // runtime bundles old Android commons-codec (Hex has no
+            // encodeHexString - XR NoSuchMethod) and commons-logging
+            // (discovery ignored the SimpleLog property, picked
+            // Jdk14Logger, NPE). Rename ours so vanilla's copies win.
+            'org/apache/commons/codec/'   : 'bakecraft/codec/',
+            'org/apache/commons/logging/' : 'bakecraft/logging/',
+        ]
+        for (e in prefixes) {
+            if (n.startsWith(e.key)) return e.value + n.substring(e.key.length())
+        }
+        def concurrent = ['CompletableFuture', 'CompletionStage', 'CompletionException',
+                          'ForkJoinPool', 'ForkJoinTask', 'ForkJoinWorkerThread', 'RecursiveTask',
+                          'RecursiveAction', 'CountedCompleter', 'ThreadLocalRandom',
+                          'Phaser']
+        for (c in concurrent) {
+            String p = 'java/util/concurrent/' + c
+            if (n == p || n.startsWith(p + '$')) {
+                return 'bakecraft/shim/concurrent/' +
+                    n.substring('java/util/concurrent/'.length())
+            }
+        }
+        def atomic = ['LongAdder', 'DoubleAdder', 'LongAccumulator',
+                      'DoubleAccumulator', 'Striped64']
+        for (c in atomic) {
+            String p = 'java/util/concurrent/atomic/' + c
+            if (n == p || n.startsWith(p + '$')) {
+                return 'bakecraft/shim/concurrent/atomic/' +
+                    n.substring('java/util/concurrent/atomic/'.length())
+            }
+        }
+        def util = ['Optional', 'OptionalInt', 'OptionalLong', 'OptionalDouble',
+                    'Spliterator', 'Spliterators', 'PrimitiveIterator',
+                    'StringJoiner', 'SplittableRandom',
+                    'DoubleSummaryStatistics', 'IntSummaryStatistics',
+                    'LongSummaryStatistics']
+        for (c in util) {
+            String p = 'java/util/' + c
+            if (n == p || n.startsWith(p + '$')) {
+                return 'bakecraft/shim/' + n.substring('java/util/'.length())
+            }
+        }
+        if (n == 'java/lang/FunctionalInterface') {
+            return 'bakecraft/shim/lang/FunctionalInterface'
+        }
+        return n
+    }
+
+    @Override
+    String map(String internalName) { return mapName(internalName) }
+}
+
+class RewriteMethodVisitor extends MethodVisitor {
+    private final String className
+
+    RewriteMethodVisitor(MethodVisitor mv, String className) {
+        super(Opcodes.ASM9, mv)
+        this.className = className
+    }
+
+    private static List rewrite(String owner, String name, String desc) {
+        // Java 8 default methods called through a concrete class
+        // (guava ImmutableList.stream() in vanilla FireBlock, HashMap
+        // .computeIfAbsent, ...) miss the owner-interface rules below.
+        // Match on the exact default-method descriptor plus a hierarchy
+        // check, so type-specific overrides with different descriptors
+        // (fastutil computeIfAbsent(long,...)) are never rewritten.
+        if (name == 'stream' && desc == '()Ljava/util/stream/Stream;' &&
+                LambdaDesugar.isSubtype(owner, 'java/util/Collection') &&
+                !LambdaDesugar.declaresMethod(owner, name, desc)) {
+            return ['bakecraft/shim/stream/StreamSupport', 'stream',
+                    '(Ljava/util/Collection;)Ljava/util/stream/Stream;']
+        }
+        if (name == 'parallelStream' && desc == '()Ljava/util/stream/Stream;' &&
+                LambdaDesugar.isSubtype(owner, 'java/util/Collection') &&
+                !LambdaDesugar.declaresMethod(owner, name, desc)) {
+            return ['bakecraft/shim/stream/StreamSupport', 'parallelStream',
+                    '(Ljava/util/Collection;)Ljava/util/stream/Stream;']
+        }
+        if (name == 'spliterator' && desc == '()Ljava/util/Spliterator;' &&
+                LambdaDesugar.isSubtype(owner, 'java/lang/Iterable') &&
+                !LambdaDesugar.declaresMethod(owner, name, desc)) {
+            // Iterable, not just Collection: vanilla Registry implements
+            // Iterable and its stream() calls spliterator().
+            return ['bakecraft/shim/Java8', 'spliterator',
+                    '(Ljava/lang/Iterable;)Ljava/util/Spliterator;']
+        }
+        if (name == 'forEach' &&
+                desc == '(Ljava/util/function/Consumer;)V' &&
+                LambdaDesugar.isSubtype(owner, 'java/lang/Iterable') &&
+                !LambdaDesugar.declaresMethod(owner, name, desc)) {
+            return ['bakecraft/shim/Java8', 'forEach',
+                    '(Ljava/lang/Iterable;Ljava/util/function/Consumer;)V']
+        }
+        if (name == 'removeIf' &&
+                desc == '(Ljava/util/function/Predicate;)Z' &&
+                LambdaDesugar.isSubtype(owner, 'java/util/Collection') &&
+                !LambdaDesugar.declaresMethod(owner, name, desc)) {
+            return ['bakecraft/shim/Java8', 'removeIf',
+                    '(Ljava/util/Collection;Ljava/util/function/Predicate;)Z']
+        }
+        if (name == 'sort' && desc == '(Ljava/util/Comparator;)V' &&
+                LambdaDesugar.isSubtype(owner, 'java/util/List') &&
+                !LambdaDesugar.declaresMethod(owner, name, desc)) {
+            return ['java/util/Collections', 'sort',
+                    '(Ljava/util/List;Ljava/util/Comparator;)V']
+        }
+        if (name == 'replaceAll' &&
+                desc == '(Ljava/util/function/UnaryOperator;)V' &&
+                LambdaDesugar.isSubtype(owner, 'java/util/List') &&
+                !LambdaDesugar.declaresMethod(owner, name, desc)) {
+            return ['bakecraft/shim/Java8', 'replaceAll',
+                    '(Ljava/util/List;Ljava/util/function/UnaryOperator;)V']
+        }
+        def mapDefaultDescs = [
+            'getOrDefault'   : '(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;',
+            'putIfAbsent'    : '(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;',
+            'computeIfAbsent': '(Ljava/lang/Object;Ljava/util/function/Function;)Ljava/lang/Object;',
+            'computeIfPresent': '(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;',
+            'compute'        : '(Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;',
+            'merge'          : '(Ljava/lang/Object;Ljava/lang/Object;Ljava/util/function/BiFunction;)Ljava/lang/Object;',
+            'forEach'        : '(Ljava/util/function/BiConsumer;)V',
+            'replaceAll'     : '(Ljava/util/function/BiFunction;)V',
+        ]
+        if (mapDefaultDescs[name] == desc &&
+                LambdaDesugar.isSubtype(owner, 'java/util/Map') &&
+                !LambdaDesugar.declaresMethod(owner, name, desc)) {
+            return ['bakecraft/shim/Maps', name,
+                    '(Ljava/util/Map;' + desc.substring(1)]
+        }
+        if (name == 'remove' &&
+                desc == '(Ljava/lang/Object;Ljava/lang/Object;)Z' &&
+                LambdaDesugar.isSubtype(owner, 'java/util/Map') &&
+                !LambdaDesugar.declaresMethod(owner, name, desc)) {
+            return ['bakecraft/shim/Maps', name,
+                    '(Ljava/util/Map;Ljava/lang/Object;Ljava/lang/Object;)Z']
+        }
+        if (name == 'replace' &&
+                (desc == '(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;' ||
+                 desc == '(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)Z') &&
+                LambdaDesugar.isSubtype(owner, 'java/util/Map') &&
+                !LambdaDesugar.declaresMethod(owner, name, desc)) {
+            return ['bakecraft/shim/Maps', name,
+                    '(Ljava/util/Map;' + desc.substring(1)]
+        }
+        def mapDefaults = ['getOrDefault', 'computeIfAbsent', 'computeIfPresent',
+                           'compute', 'merge', 'putIfAbsent', 'forEach',
+                           'replaceAll', 'replace', 'remove']
+        // Map.remove(Object) is a Java 7 method, not a Java 8 default;
+        // only remove(Object,Object) is. Rewriting the 1-arg form sent
+        // it to bakecraft.shim.Maps.remove(Map,Object), which does not
+        // exist (XR NoSuchMethod in log4j AbstractManager.stop).
+        if (owner == 'java/util/Map' && mapDefaults.contains(name) &&
+                !(name == 'remove' &&
+                  desc != '(Ljava/lang/Object;Ljava/lang/Object;)Z')) {
+            return ['bakecraft/shim/Maps', name, '(Ljava/util/Map;' + desc.substring(1)]
+        }
+        def collections = ['java/util/Collection', 'java/util/List', 'java/util/Set',
+                           'java/util/Queue', 'java/util/Deque',
+                           'java/util/SortedSet', 'java/util/NavigableSet']
+        if (collections.contains(owner) && (name == 'stream' || name == 'parallelStream')) {
+            return ['bakecraft/shim/stream/StreamSupport', name,
+                    '(Ljava/util/Collection;)Ljava/util/stream/Stream;']
+        }
+        if (collections.contains(owner) && name == 'spliterator') {
+            return ['bakecraft/shim/Java8', 'spliterator',
+                    '(Ljava/lang/Iterable;)Ljava/util/Spliterator;']
+        }
+        if ((owner == 'java/lang/Iterable' || collections.contains(owner)) &&
+                name == 'forEach') {
+            return ['bakecraft/shim/Java8', 'forEach',
+                    '(Ljava/lang/Iterable;' + desc.substring(1)]
+        }
+        if (owner == 'java/util/Collection' && name == 'removeIf') {
+            return ['bakecraft/shim/Java8', 'removeIf',
+                    '(Ljava/util/Collection;' + desc.substring(1)]
+        }
+        if (owner == 'java/util/List' && name == 'sort') {
+            return ['java/util/Collections', 'sort', '(Ljava/util/List;' + desc.substring(1)]
+        }
+        if (owner == 'java/util/List' && name == 'replaceAll') {
+            return ['bakecraft/shim/Java8', 'replaceAll',
+                    '(Ljava/util/List;' + desc.substring(1)]
+        }
+        def comparatorStatics = ['comparing', 'comparingInt', 'comparingLong',
+                                 'comparingDouble', 'naturalOrder', 'reverseOrder',
+                                 'nullsFirst', 'nullsLast']
+        if (owner == 'java/util/Comparator' && comparatorStatics.contains(name)) {
+            return ['bakecraft/shim/Comparators', name, desc]
+        }
+        def comparatorDefaults = ['thenComparing', 'thenComparingInt',
+                                  'thenComparingLong', 'thenComparingDouble', 'reversed']
+        if (owner == 'java/util/Comparator' && comparatorDefaults.contains(name)) {
+            return ['bakecraft/shim/Comparators', name,
+                    '(Ljava/util/Comparator;' + desc.substring(1)]
+        }
+        if (owner == 'java/util/Map$Entry' &&
+                (name == 'comparingByKey' || name == 'comparingByValue')) {
+            return ['bakecraft/shim/Java8', name, desc]
+        }
+        // streamsupport's Collector is a Java 7 interface: no static
+        // Collector.of factories (guava CollectCollectors uses them,
+        // vanilla StateDefinition hits that during Bootstrap).
+        if (owner == 'java/util/stream/Collector' && name == 'of') {
+            return ['bakecraft/shim/Java8', 'collectorOf', desc]
+        }
+        if (owner == 'java/lang/ThreadLocal' && name == 'withInitial') {
+            return ['bakecraft/shim/Java8', 'withInitial', desc]
+        }
+        if (owner == 'java/lang/String' && name == 'join') {
+            return ['bakecraft/shim/Java8', 'join', desc]
+        }
+        if (owner == 'java/util/Arrays' &&
+                ['stream', 'spliterator', 'setAll', 'parallelSetAll',
+                 'parallelSort'].contains(name)) {
+            return ['bakecraft/shim/Java8', name, desc]
+        }
+        if (owner == 'java/util/Objects' &&
+                ['isNull', 'nonNull', 'requireNonNullElse',
+                 'requireNonNullElseGet'].contains(name)) {
+            return ['bakecraft/shim/Objects', name, desc]
+        }
+        if (['java/lang/Integer', 'java/lang/Long', 'java/lang/Double'].contains(owner) &&
+                ['sum', 'max', 'min', 'compareUnsigned', 'divideUnsigned',
+                 'remainderUnsigned'].contains(name)) {
+            return ['bakecraft/shim/Java8', name, desc]
+        }
+        if (owner == 'java/lang/Math' &&
+                ['addExact', 'subtractExact', 'multiplyExact', 'incrementExact',
+                 'decrementExact', 'negateExact', 'toIntExact',
+                 'floorDiv', 'floorMod'].contains(name)) {
+            return ['bakecraft/shim/Java8', name, desc]
+        }
+        if (owner == 'java/security/MessageDigest' && name == 'getInstance') {
+            return ['bakecraft/shim/Digests', 'getInstance', desc]
+        }
+        if (owner == 'java/util/Locale') {
+            if (name == 'getScript') {
+                return ['bakecraft/shim/Java8', 'localeScript',
+                        '(Ljava/util/Locale;)Ljava/lang/String;']
+            }
+            if (name == 'getDisplayScript') {
+                return ['bakecraft/shim/Java8', 'localeDisplayScript',
+                        '(Ljava/util/Locale;' + desc.substring(1)]
+            }
+            if (name == 'toLanguageTag') {
+                return ['bakecraft/shim/Java8', 'localeToLanguageTag',
+                        '(Ljava/util/Locale;)Ljava/lang/String;']
+            }
+            if (name == 'forLanguageTag') {
+                return ['bakecraft/shim/Java8', 'localeForLanguageTag', desc]
+            }
+            if (name == 'getExtension') {
+                return ['bakecraft/shim/Java8', 'localeExtension',
+                        '(Ljava/util/Locale;C)Ljava/lang/String;']
+            }
+            if (name == 'hasExtensions') {
+                return ['bakecraft/shim/Java8', 'localeHasExtensions',
+                        '(Ljava/util/Locale;)Z']
+            }
+            if (name == 'getUnicodeLocaleAttributes' || name == 'getUnicodeLocaleKeys'
+                    || name == 'getExtensionKeys') {
+                return ['bakecraft/shim/Java8', 'localeEmptySet',
+                        '(Ljava/util/Locale;)Ljava/util/Set;']
+            }
+            if (name == 'getUnicodeLocaleType') {
+                return ['bakecraft/shim/Java8', 'localeUnicodeType',
+                        '(Ljava/util/Locale;Ljava/lang/String;)Ljava/lang/String;']
+            }
+            if (name == 'stripExtensions') {
+                return ['bakecraft/shim/Java8', 'localeStripExtensions',
+                        '(Ljava/util/Locale;)Ljava/util/Locale;']
+            }
+        }
+        // MethodHandle.invoke/invokeExact are signature-polymorphic:
+        // each call site carries its own descriptor, which no source
+        // class can declare. Rewrite to the typed helper in
+        // bakecraft.shim.invoke.Invoke matching that descriptor
+        // (audit list Step 6 round 2; add helpers as audit grows).
+        if (owner == 'java/lang/invoke/MethodHandle' &&
+                (name == 'invoke' || name == 'invokeExact')) {
+            def helpers = [
+                'invokeExact()I' : 'invokeExact_I',
+                'invokeExact()Z' : 'invokeExact_Z',
+                'invoke(J)V'     : 'invoke_J_V',
+                'invoke(J)Ljava/util/Date;' : 'invoke_J_Date',
+                'invoke()Lorg/apache/logging/log4j/util/StringMap;' :
+                    'invoke_StringMap',
+                'invoke(I)Lorg/apache/logging/log4j/util/StringMap;' :
+                    'invoke_I_StringMap',
+            ]
+            String helper = helpers[name + desc]
+            if (helper != null) {
+                return ['bakecraft/shim/invoke/Invoke', helper,
+                        '(Ljava/lang/invoke/MethodHandle;' + desc.substring(1)]
+            }
+        }
+        // Date.from(Instant): owner is java.util.Date but the
+        // descriptor mentions java.time, so the remap breaks the JDK
+        // method match (desktop pre-flight NoSuchMethodError in
+        // DetectedVersion). Retarget to the shim helper; the
+        // ClassRemapper then rewrites java/time in the descriptor.
+        if (owner == 'java/util/Date' && name == 'from' &&
+                desc == '(Ljava/time/Instant;)Ljava/util/Date;') {
+            return ['bakecraft/shim/time/Instants', 'dateFrom', desc]
+        }
+        def streamFactories = [
+            'java/util/stream/Stream'      : 'bakecraft/shim/stream/RefStreams',
+            'java/util/stream/IntStream'   : 'bakecraft/shim/stream/IntStreams',
+            'java/util/stream/LongStream'  : 'bakecraft/shim/stream/LongStreams',
+            'java/util/stream/DoubleStream': 'bakecraft/shim/stream/DoubleStreams',
+        ]
+        if (streamFactories.containsKey(owner) &&
+                ['of', 'ofNullable', 'empty', 'builder', 'generate',
+                 'iterate', 'concat', 'range', 'rangeClosed'].contains(name)) {
+            return [streamFactories[owner], name, desc]
+        }
+        def fnHelpers = [
+            'java/util/function/Predicate'    : 'bakecraft/shim/function/Predicates',
+            'java/util/function/Function'     : 'bakecraft/shim/function/Functions',
+            'java/util/function/Consumer'     : 'bakecraft/shim/function/Consumers',
+            'java/util/function/BiConsumer'   : 'bakecraft/shim/function/BiConsumers',
+            'java/util/function/BinaryOperator': 'bakecraft/shim/function/BinaryOperators',
+            'java/util/function/UnaryOperator' : 'bakecraft/shim/function/UnaryOperators',
+        ]
+        if (fnHelpers.containsKey(owner)) {
+            if (['and', 'or', 'negate', 'andThen', 'compose'].contains(name)) {
+                return [fnHelpers[owner], name, '(L' + owner + ';' + desc.substring(1)]
+            }
+            if (['isEqual', 'not', 'identity', 'minBy', 'maxBy'].contains(name)) {
+                return [fnHelpers[owner], name, desc]
+            }
+        }
+        return null
+    }
+
+    @Override
+    void visitMethodInsn(int opcode, String owner, String name, String desc,
+                         boolean isInterface) {
+        {
+            List rw = rewrite(owner, name, desc)
+            // Never rewrite a helper into itself: streamsupport Maps
+            // .putIfAbsent calling ConcurrentMap.putIfAbsent must stay,
+            // while its Spliterators calling Collection.spliterator()
+            // still needs the Java8 helper. Self-target is the line.
+            if (rw != null && rw[0] == ShimRemapper.mapName(className)) {
+                rw = null
+            }
+            if (rw != null) {
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, rw[0], rw[1], rw[2], false)
+                return
+            }
+        }
+        super.visitMethodInsn(opcode, owner, name, desc, isInterface)
+    }
+
+    static String remapString(String s) {
+        def dotted = [
+            'java8.util.function.'   : 'bakecraft.shim.function.',
+            'java8.util.stream.'     : 'bakecraft.shim.stream.',
+            'java8.util.concurrent.' : 'bakecraft.shim.concurrent.',
+            'java8.util.'            : 'bakecraft.shim.',
+            'java8.lang.'            : 'bakecraft.shim.lang.',
+            'java.util.function.'    : 'bakecraft.shim.function.',
+            'java.util.stream.'      : 'bakecraft.shim.stream.',
+            'java.time.'             : 'bakecraft.shim.time.',
+            'java.lang.invoke.'      : 'bakecraft.shim.invoke.',
+            'org.apache.http.'       : 'bakecraft.http.',
+            'org.apache.commons.codec.'   : 'bakecraft.codec.',
+            'org.apache.commons.logging.' : 'bakecraft.logging.',
+        ]
+        for (e in dotted) {
+            if (s.startsWith(e.key)) return e.value + s.substring(e.key.length())
+        }
+        def slash = [
+            'java8/util/function/'   : 'bakecraft/shim/function/',
+            'java8/util/stream/'     : 'bakecraft/shim/stream/',
+            'java8/util/concurrent/' : 'bakecraft/shim/concurrent/',
+            'java8/util/'            : 'bakecraft/shim/',
+            'java8/lang/'            : 'bakecraft/shim/lang/',
+            'java/util/function/'    : 'bakecraft/shim/function/',
+            'java/util/stream/'      : 'bakecraft/shim/stream/',
+            'java/time/'             : 'bakecraft/shim/time/',
+            'java/lang/invoke/'      : 'bakecraft/shim/invoke/',
+            'org/apache/http/'       : 'bakecraft/http/',
+            // Same shadow trap (verified in robovm-rt 2.3.24 jar): the
+            // runtime bundles old Android commons-codec (Hex has no
+            // encodeHexString - XR NoSuchMethod) and commons-logging
+            // (discovery ignored the SimpleLog property, picked
+            // Jdk14Logger, NPE). Rename ours so vanilla's copies win.
+            'org/apache/commons/codec/'   : 'bakecraft/codec/',
+            'org/apache/commons/logging/' : 'bakecraft/logging/',
+        ]
+        for (e in slash) {
+            if (s.startsWith(e.key)) return e.value + s.substring(e.key.length())
+        }
+        def util = ['Optional', 'OptionalInt', 'OptionalLong', 'OptionalDouble',
+                    'Spliterator', 'Spliterators', 'PrimitiveIterator',
+                    'StringJoiner', 'SplittableRandom']
+        for (c in util) {
+            if (s == 'java.util.' + c || s.startsWith('java.util.' + c + '$')) {
+                return 'bakecraft.shim.' + s.substring('java.util.'.length())
+            }
+            if (s == 'java/util/' + c || s.startsWith('java/util/' + c + '$')) {
+                return 'bakecraft.shim/' + s.substring('java/util/'.length())
+            }
+        }
+        return s
+    }
+
+    @Override
+    void visitLdcInsn(Object value) {
+        if (value instanceof String) value = remapString((String) value)
+        super.visitLdcInsn(value)
+    }
+}
+
+class RewriteVisitor extends ClassVisitor {
+    private String className
+    RewriteVisitor(ClassVisitor cv) { super(Opcodes.ASM9, cv) }
+
+    @Override
+    void visit(int version, int access, String name, String signature,
+               String superName, String[] interfaces) {
+        className = name
+        super.visit(version, access, name, signature, superName, interfaces)
+    }
+
+    @Override
+    MethodVisitor visitMethod(int access, String name, String desc,
+                              String signature, String[] exceptions) {
+        // log4j caller-class discovery NPEs on MobiVM: SecurityManager
+        // .getClassContext() returns null there (XR screenshot). Caller
+        // class only picks a LoggerContext/classloader, so answering
+        // with ReflectionUtil itself is safe and unblocks getLogger.
+        boolean patchCaller =
+            (className == 'org/apache/logging/log4j/util/ReflectionUtil' &&
+             name == 'getCallerClass') ||
+            (className == 'org/apache/logging/log4j/util/ReflectionUtil$PrivateSecurityManager' &&
+             name == 'getCallerClass')
+        boolean patchStack =
+            className == 'org/apache/logging/log4j/util/ReflectionUtil' &&
+            name == 'getCurrentStackTrace'
+        // log4j ContextDataFactory builds its StringMap constructors via
+        // MethodHandles.lookup().findConstructor(...). MobiVM's
+        // java.lang.invoke classes are empty stubs (lookup() does not
+        // exist - XR NoSuchMethod in <clinit>, which killed every log
+        // event). Replace the factory with direct SortedArrayStringMap
+        // construction, which is what the default config uses anyway.
+        if (className == 'org/apache/logging/log4j/core/impl/ContextDataFactory') {
+            MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions)
+            if (mv == null) return null
+            String stringMap = 'org/apache/logging/log4j/util/StringMap'
+            String sortedMap = 'org/apache/logging/log4j/util/SortedArrayStringMap'
+            mv.visitCode()
+            if (name == '<clinit>') {
+                mv.visitTypeInsn(Opcodes.NEW, sortedMap)
+                mv.visitInsn(Opcodes.DUP)
+                // SortedArrayStringMap rejects capacity 0 ("Initial
+                // capacity must be at least one but was 0" - XR).
+                mv.visitInsn(Opcodes.ICONST_1)
+                mv.visitMethodInsn(Opcodes.INVOKESPECIAL, sortedMap, '<init>', '(I)V', false)
+                mv.visitFieldInsn(Opcodes.PUTSTATIC, className, 'EMPTY_STRING_MAP',
+                    'L' + stringMap + ';')
+                mv.visitFieldInsn(Opcodes.GETSTATIC, className, 'EMPTY_STRING_MAP',
+                    'L' + stringMap + ';')
+                mv.visitMethodInsn(Opcodes.INVOKEINTERFACE, stringMap, 'freeze', '()V', true)
+                mv.visitInsn(Opcodes.RETURN)
+                mv.visitMaxs(3, 0)
+            } else if (name == 'createContextData' && desc == '()Lorg/apache/logging/log4j/util/StringMap;') {
+                mv.visitTypeInsn(Opcodes.NEW, sortedMap)
+                mv.visitInsn(Opcodes.DUP)
+                mv.visitMethodInsn(Opcodes.INVOKESPECIAL, sortedMap, '<init>', '()V', false)
+                mv.visitInsn(Opcodes.ARETURN)
+                mv.visitMaxs(2, 0)
+            } else if (name == 'createContextData' && desc == '(I)Lorg/apache/logging/log4j/util/StringMap;') {
+                mv.visitTypeInsn(Opcodes.NEW, sortedMap)
+                mv.visitInsn(Opcodes.DUP)
+                // Clamp: callers may pass 0, SortedArrayStringMap
+                // requires capacity >= 1 (XR).
+                mv.visitVarInsn(Opcodes.ILOAD, 0)
+                mv.visitInsn(Opcodes.ICONST_1)
+                mv.visitMethodInsn(Opcodes.INVOKESTATIC, 'java/lang/Math',
+                    'max', '(II)I', false)
+                mv.visitMethodInsn(Opcodes.INVOKESPECIAL, sortedMap, '<init>', '(I)V', false)
+                mv.visitInsn(Opcodes.ARETURN)
+                mv.visitMaxs(4, 1)
+            } else if (name == 'emptyFrozenContextData') {
+                mv.visitFieldInsn(Opcodes.GETSTATIC, className, 'EMPTY_STRING_MAP',
+                    'L' + stringMap + ';')
+                mv.visitInsn(Opcodes.ARETURN)
+                mv.visitMaxs(1, 0)
+            } else if (name == '<init>') {
+                mv.visitVarInsn(Opcodes.ALOAD, 0)
+                mv.visitMethodInsn(Opcodes.INVOKESPECIAL, 'java/lang/Object',
+                    '<init>', '()V', false)
+                mv.visitInsn(Opcodes.RETURN)
+                mv.visitMaxs(1, 1)
+            } else {
+                // createCachedClass / create*Constructor: only the old
+                // <clinit> called these; answer null.
+                mv.visitInsn(Opcodes.ACONST_NULL)
+                mv.visitInsn(Opcodes.ARETURN)
+                mv.visitMaxs(1, 2)
+            }
+            mv.visitEnd()
+            return null
+        }
+        // DebugMemoryUntracker.<clinit> builds its untracker via
+        // MethodHandles.lookup().findStatic(...). RoboVM's
+        // java.lang.invoke classes are empty stubs - lookup() does not
+        // exist (XR Step 6: NoSuchMethodError in title-rendersystem,
+        // cascading out of GlStateManager.<clinit>). The untracker is
+        // LWJGL debug-memory bookkeeping and our DebugAllocator.untrack
+        // is a no-op anyway, so replace every method of the class with
+        // a default return. Same pattern as log4j ContextDataFactory.
+        if (className == 'com/mojang/blaze3d/platform/DebugMemoryUntracker') {
+            MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions)
+            if (mv == null) return null
+            mv.visitCode()
+            if (name == '<init>') {
+                mv.visitVarInsn(Opcodes.ALOAD, 0)
+                mv.visitMethodInsn(Opcodes.INVOKESPECIAL, 'java/lang/Object',
+                    '<init>', '()V', false)
+                mv.visitInsn(Opcodes.RETURN)
+                mv.visitMaxs(1, 1)
+            } else {
+                Type ret = Type.getReturnType(desc)
+                if (ret.sort == Type.VOID) {
+                    mv.visitInsn(Opcodes.RETURN)
+                } else if (ret.sort == Type.OBJECT || ret.sort == Type.ARRAY) {
+                    mv.visitInsn(Opcodes.ACONST_NULL)
+                    mv.visitInsn(Opcodes.ARETURN)
+                } else if (ret.sort == Type.LONG) {
+                    mv.visitInsn(Opcodes.LCONST_0)
+                    mv.visitInsn(Opcodes.LRETURN)
+                } else if (ret.sort == Type.FLOAT) {
+                    mv.visitInsn(Opcodes.FCONST_0)
+                    mv.visitInsn(Opcodes.FRETURN)
+                } else if (ret.sort == Type.DOUBLE) {
+                    mv.visitInsn(Opcodes.DCONST_0)
+                    mv.visitInsn(Opcodes.DRETURN)
+                } else {
+                    mv.visitInsn(Opcodes.ICONST_0)
+                    mv.visitInsn(Opcodes.IRETURN)
+                }
+                mv.visitMaxs(2, 4)
+            }
+            mv.visitEnd()
+            return null
+        }
+        if (patchCaller || patchStack) {
+            MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions)
+            if (mv != null) {
+                mv.visitCode()
+                if (patchStack) {
+                    mv.visitTypeInsn(Opcodes.NEW, 'java/util/Stack')
+                    mv.visitInsn(Opcodes.DUP)
+                    mv.visitMethodInsn(Opcodes.INVOKESPECIAL, 'java/util/Stack',
+                        '<init>', '()V', false)
+                    mv.visitInsn(Opcodes.DUP)
+                    mv.visitLdcInsn(org.objectweb.asm.Type.getObjectType(
+                        'org/apache/logging/log4j/util/ReflectionUtil'))
+                    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, 'java/util/Stack',
+                        'push', '(Ljava/lang/Object;)Ljava/lang/Object;', false)
+                    mv.visitInsn(Opcodes.POP)
+                } else {
+                    mv.visitLdcInsn(org.objectweb.asm.Type.getObjectType(
+                        'org/apache/logging/log4j/util/ReflectionUtil'))
+                }
+                mv.visitInsn(Opcodes.ARETURN)
+                mv.visitMaxs(3, 4)
+                mv.visitEnd()
+            }
+            return null
+        }
+        MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions)
+        return mv == null ? null : new RewriteMethodVisitor(mv, className)
+    }
+}
+
+// Audit: every java.lang.invoke / java.nio.file reference in the fat
+// jar, printed in the CI log. RoboVM has neither package (invoke is
+// empty stubs, nio.file absent - both bit Step 6 on the XR), so this
+// list is the checklist our shims/patches must cover. Example class
+// shown per reference so the next failure is findable from the log.
+class RefAudit extends ClassVisitor {
+    static Map<String, String> refs = [:]
+    private String className
+    RefAudit() { super(Opcodes.ASM9) }
+    @Override
+    void visit(int version, int access, String name, String signature,
+               String superName, String[] interfaces) {
+        className = name
+    }
+    private void note(String owner, String name, String desc) {
+        if (owner != null && (owner.startsWith('java/lang/invoke/') ||
+                owner.startsWith('java/nio/file/'))) {
+            String key = owner + '.' + name + desc
+            if (!refs.containsKey(key)) refs[key] = className
+        }
+    }
+    @Override
+    MethodVisitor visitMethod(int access, String name, String desc,
+                              String signature, String[] exceptions) {
+        return new MethodVisitor(Opcodes.ASM9) {
+            @Override
+            void visitMethodInsn(int opcode, String owner, String mName,
+                                 String mDesc, boolean isInterface) {
+                note(owner, mName, mDesc)
+            }
+            @Override
+            void visitFieldInsn(int opcode, String owner, String fName,
+                                String fDesc) {
+                note(owner, fName, ':' + fDesc)
+            }
+            @Override
+            void visitTypeInsn(int opcode, String type) {
+                note(type, '<type>', '')
+            }
+        }
+    }
+}
+
+class ShimTool {
+    static byte[] remap(byte[] bytes) {
+        ClassReader cr = new ClassReader(bytes)
+        ClassWriter cw = new ClassWriter(0)
+        ClassVisitor cv = new RewriteVisitor(new ClassRemapper(cw, new ShimRemapper()))
+        cr.accept(cv, 0)
+        return cw.toByteArray()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Dependencies: exact vanilla 1.16.5 versions, transitive resolution OFF so
+// nothing silently upgrades past the version the game ships.
+// ---------------------------------------------------------------------------
+configurations { shimLibs }
+
+dependencies {
+    implementation 'com.mobidevelop.robovm:robovm-rt:2.3.24'
+    implementation 'com.mobidevelop.robovm:robovm-cocoatouch:2.3.24'
+    def libs = [
+        // Step 2 + Step 3 proven set (union)
+        'it.unimi.dsi:fastutil:8.2.1',
+        'net.sf.jopt-simple:jopt-simple:5.0.3',
+        'io.netty:netty-all:4.1.25.Final',
+        'com.mojang:brigadier:1.0.17',
+        'com.mojang:datafixerupper:4.0.26',
+        'commons-io:commons-io:2.5',
+        'commons-codec:commons-codec:1.10',
+        'org.apache.commons:commons-compress:1.8.1',
+        'org.apache.httpcomponents:httpclient:4.3.3',
+        'org.apache.httpcomponents:httpcore:4.3.2',
+        'commons-logging:commons-logging:1.1.3',
+        'org.apache.logging.log4j:log4j-api:2.8.1',
+        'org.apache.logging.log4j:log4j-core:2.8.1',
+        'com.ibm.icu:icu4j:66.1',
+        'com.mojang:authlib:2.1.28',
+        'com.mojang:patchy:1.3.9',
+        // Support libraries authlib/patchy need (proven in Step 2)
+        'com.google.code.gson:gson:2.8.0',
+        'com.google.guava:guava:21.0',
+        'org.apache.commons:commons-lang3:3.5',
+        'com.google.code.findbugs:jsr305:3.0.1',
+        // Remaining exact 1.16.5 libraries vanilla classes reference.
+        // Included so reachable references resolve at AOT link time;
+        // tree-shaking drops whatever the sections never reach. The
+        // native-backed ones (jna/oshi/jinput/text2speech/objc-bridge)
+        // must never actually be *called* on device - no JNI on iOS.
+        // Real LWJGL is deliberately absent: our Step 4 shim provides
+        // org.lwjgl.glfw/opengl with GLES backing, and vanilla Blaze3D
+        // calling real LWJGL signatures is a documented blocker, not
+        // something to paper over by bundling desktop natives.
+        'com.mojang:javabridge:1.0.22',
+        'com.mojang:text2speech:1.11.3',
+        'ca.weblite:java-objc-bridge:1.0.0',
+        'oshi-project:oshi-core:1.1',
+        'net.java.dev.jna:jna:4.4.0',
+        'net.java.dev.jna:platform:3.4.0',
+        'net.java.jinput:jinput:2.0.5',
+        'net.java.jutils:jutils:1.0.0',
+    ]
+    libs.each {
+        compileOnly(it) { transitive = false }
+        shimLibs(it) { transitive = false }
+    }
+    shimLibs('net.sourceforge.streamsupport:streamsupport:1.7.4') { transitive = false }
+    shimLibs('net.sourceforge.streamsupport:streamsupport-cfuture:1.7.4') { transitive = false }
+    shimLibs('net.sourceforge.streamsupport:streamsupport-atomic:1.7.4') { transitive = false }
+    runtimeOnly files("$buildDir/shimmed-libs/bakecraft-shimmed.jar").builtBy('shimJars')
+    compileOnly files("$buildDir/vanilla/client-named.jar")
+}
+
+// ---------------------------------------------------------------------------
+// Pass 0 (Step 6): Mojang official mappings remap, obfuscated -> named.
+// The official client jar is obfuscated (net.minecraft.SharedConstants is
+// class "w"); Mojang publishes official mappings (client.txt, ProGuard
+// format) for exactly this. We remap class/field/method names with ASM
+// so our entry code compiles against real named vanilla APIs and stack
+// traces on device read as vanilla names. Member lookup walks the class
+// hierarchy because a reference's owner is often a subclass of the class
+// the mapping is declared on. Invokedynamic SAM names are remapped too:
+// when the functional interface is a vanilla interface its single method
+// name is obfuscated in the jar.
+// ---------------------------------------------------------------------------
+class MojangRemap {
+    Map<String, String> classMap = [:]    // obf internal -> named internal
+    Map<String, String> namedToObf = [:]  // named dotted -> obf internal
+    Map<String, String> fieldMap = [:]    // obfOwner.name:obfDesc -> named
+    Map<String, String> methodMap = [:]   // obfOwner.name+obfDesc -> named
+    Map<String, List<String>> hierarchy = [:]
+    int unmappedClasses = 0
+    List<String> unmappedSample = []
+
+    private static final Map<String, String> PRIM = [
+        'void': 'V', 'boolean': 'Z', 'byte': 'B', 'char': 'C',
+        'short': 'S', 'int': 'I', 'long': 'J', 'float': 'F', 'double': 'D']
+
+    // Named Java type (as written in client.txt) -> obfuscated descriptor.
+    String typeDesc(String namedType) {
+        int dims = 0
+        String t = namedType.trim()
+        while (t.endsWith('[]')) { dims++; t = t.substring(0, t.length() - 2) }
+        String base
+        if (PRIM.containsKey(t)) {
+            base = PRIM[t]
+        } else {
+            String obf = namedToObf[t]
+            base = 'L' + (obf != null ? obf : t.replace('.', '/')) + ';'
+        }
+        return '[' * dims + base
+    }
+
+    void parse(File mappings) {
+        String currentNamed = null
+        String currentObf = null
+        // Two passes: class lines first so member type conversion can
+        // resolve every named class, then members.
+        List<String> lines = mappings.readLines('UTF-8')
+        lines.each { raw ->
+            if (!raw.startsWith(' ') && raw.contains(' -> ') && raw.endsWith(':')) {
+                String[] parts = raw.substring(0, raw.length() - 1).split(' -> ')
+                currentNamed = parts[0].trim()
+                String obfInternal = parts[1].trim().replace('.', '/')
+                classMap[obfInternal] = currentNamed.replace('.', '/')
+                namedToObf[currentNamed] = obfInternal
+            }
+        }
+        lines.each { raw ->
+            if (!raw.startsWith(' ') && raw.contains(' -> ') && raw.endsWith(':')) {
+                String[] parts = raw.substring(0, raw.length() - 1).split(' -> ')
+                currentNamed = parts[0].trim()
+                currentObf = namedToObf[currentNamed]
+                return
+            }
+            String line = raw.trim()
+            if (line.isEmpty() || line.startsWith('#') || currentObf == null) return
+            // Strip ProGuard line-number ranges: "123:124:" or "123:"
+            line = line.replaceFirst(/^\d+(:\d+)?:/, '')
+            int arrow = line.lastIndexOf(' -> ')
+            if (arrow < 0) return
+            String left = line.substring(0, arrow).trim()
+            String obfName = line.substring(arrow + 4).trim()
+            int paren = left.indexOf('(')
+            if (paren >= 0) {
+                // method: rettype name(argtypes)
+                String beforeParen = left.substring(0, paren).trim()
+                int sp = beforeParen.lastIndexOf(' ')
+                String retType = beforeParen.substring(0, sp).trim()
+                String name = beforeParen.substring(sp + 1).trim()
+                String args = left.substring(paren + 1, left.indexOf(')')).trim()
+                String desc = '(' + (args.isEmpty() ? '' :
+                    args.split(',').collect { typeDesc(it) }.join('')) +
+                    ')' + typeDesc(retType)
+                methodMap[currentObf + '.' + obfName + desc] = name
+            } else {
+                // field: type name
+                int sp = left.lastIndexOf(' ')
+                String type = left.substring(0, sp).trim()
+                String name = left.substring(sp + 1).trim()
+                fieldMap[currentObf + '.' + obfName + ':' + typeDesc(type)] = name
+            }
+        }
+        println "mojang mappings: ${classMap.size()} classes, " +
+                "${fieldMap.size()} fields, ${methodMap.size()} methods"
+    }
+
+    private String lookup(Map<String, String> map, String owner,
+                          String name, String desc, boolean isField) {
+        if (owner == null || owner.startsWith('[')) return null
+        Set<String> seen = new HashSet<String>()
+        List<String> queue = [owner]
+        while (!queue.isEmpty()) {
+            String cur = queue.remove(0)
+            if (!seen.add(cur)) continue
+            String key = isField ? cur + '.' + name + ':' + desc
+                                 : cur + '.' + name + desc
+            String hit = map[key]
+            if (hit != null) return hit
+            List<String> parents = hierarchy[cur]
+            if (parents != null) queue.addAll(parents)
+        }
+        return null
+    }
+
+    String lookupField(String owner, String name, String desc) {
+        return lookup(fieldMap, owner, name, desc, true)
+    }
+
+    String lookupMethod(String owner, String name, String desc) {
+        return lookup(methodMap, owner, name, desc, false)
+    }
+
+    void readHierarchy(File jar) {
+        ZipFile zf = new ZipFile(jar)
+        try {
+            zf.entries().each { entry ->
+                if (!entry.name.endsWith('.class')) return
+                ClassReader cr = new ClassReader(zf.getInputStream(entry).bytes)
+                List<String> parents = []
+                if (cr.superName != null) parents.add(cr.superName)
+                if (cr.interfaces != null) parents.addAll(cr.interfaces)
+                hierarchy[cr.className] = parents
+            }
+        } finally { zf.close() }
+    }
+
+    byte[] remapClass(byte[] bytes) {
+        ClassReader cr = new ClassReader(bytes)
+        ClassWriter cw = new ClassWriter(0)
+        ClassVisitor cv = new IndyNameVisitor(
+            new ClassRemapper(cw, new MojangRemapper(m: this)), this)
+        cr.accept(cv, 0)
+        return cw.toByteArray()
+    }
+
+    // Classes + version.json only. Assets, data, log4j2.xml and the
+    // signature files are deliberately left behind: Step 6 proves game
+    // code, not resource loading, and nothing Mojang-owned is committed.
+    void remapJar(File input, File output) {
+        readHierarchy(input)
+        output.parentFile.mkdirs()
+        int classes = 0, skippedAssets = 0, skippedData = 0, skippedOther = 0
+        ZipFile zf = new ZipFile(input)
+        ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(output))
+        try {
+            zf.entries().each { entry ->
+                String name = entry.name
+                if (entry.isDirectory()) return
+                if (name.endsWith('.class')) {
+                    String internal = name.substring(0, name.length() - 6)
+                    String named = classMap[internal]
+                    if (named == null) {
+                        unmappedClasses++
+                        if (unmappedSample.size() < 10) unmappedSample.add(internal)
+                        named = internal
+                    }
+                    zos.putNextEntry(new ZipEntry(named + '.class'))
+                    zos.write(remapClass(zf.getInputStream(entry).bytes))
+                    zos.closeEntry()
+                    classes++
+                } else if (name == 'version.json' ||
+                        name == 'assets/minecraft/lang/en_us.json' ||
+                        (name.startsWith('assets/minecraft/textures/gui/title/') &&
+                         !name.contains('/background/')) ||
+                        name == 'assets/minecraft/textures/gui/widgets.png' ||
+                        name == 'assets/minecraft/textures/gui/options_background.png' ||
+                        name.startsWith('assets/minecraft/font/') ||
+                        name.startsWith('assets/minecraft/textures/font/') ||
+                        name == 'assets/minecraft/texts/splashes.txt') {
+                    // Title-path assets, extracted at build time from
+                    // the official jar, never committed: logo, edition,
+                    // widgets (buttons), font definitions + atlases
+                    // (Step 7 FontManager reload reads font/*.json),
+                    // splashes. The panorama faces in the jar are
+                    // placeholders; the real ones come from the asset
+                    // index in fetchVanilla and are merged by shimJars.
+                    zos.putNextEntry(new ZipEntry(name))
+                    zos.write(zf.getInputStream(entry).bytes)
+                    zos.closeEntry()
+                } else if (name.startsWith('assets/')) {
+                    skippedAssets++
+                } else if (name.startsWith('data/')) {
+                    skippedData++
+                } else {
+                    skippedOther++
+                }
+            }
+        } finally { zos.close(); zf.close() }
+        println "remapVanilla: ${classes} classes remapped " +
+                "(${unmappedClasses} without a mapping, e.g. ${unmappedSample}), " +
+                "skipped ${skippedAssets} asset + ${skippedData} data + " +
+                "${skippedOther} other entries -> ${output.name}"
+    }
+}
+
+class MojangRemapper extends Remapper {
+    MojangRemap m
+    @Override String map(String internalName) {
+        return m.classMap[internalName] ?: internalName
+    }
+    @Override String mapFieldName(String owner, String name, String desc) {
+        return m.lookupField(owner, name, desc) ?: name
+    }
+    @Override String mapMethodName(String owner, String name, String desc) {
+        if (name == '<init>' || name == '<clinit>') return name
+        return m.lookupMethod(owner, name, desc) ?: name
+    }
+}
+
+class IndyNameVisitor extends ClassVisitor {
+    private final MojangRemap m
+    IndyNameVisitor(ClassVisitor cv, MojangRemap m) {
+        super(Opcodes.ASM9, cv)
+        this.m = m
+    }
+    @Override
+    MethodVisitor visitMethod(int access, String name, String desc,
+                              String signature, String[] exceptions) {
+        MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions)
+        if (mv == null) return null
+        final MojangRemap remap = m
+        return new MethodVisitor(Opcodes.ASM9, mv) {
+            @Override
+            void visitInvokeDynamicInsn(String indyName, String indyDesc,
+                                        Handle bsm, Object... bsmArgs) {
+                String fixed = indyName
+                if (bsm.owner == 'java/lang/invoke/LambdaMetafactory' &&
+                        bsmArgs.length >= 1 && bsmArgs[0] instanceof Type) {
+                    String samOwner = Type.getReturnType(indyDesc).internalName
+                    String samDesc = ((Type) bsmArgs[0]).descriptor
+                    String named = remap.lookupMethod(samOwner, indyName, samDesc)
+                    if (named != null) fixed = named
+                }
+                super.visitInvokeDynamicInsn(fixed, indyDesc, bsm, bsmArgs)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fetch + remap vanilla at build time. SHA-1s pinned to the official
+// 1.16.5 release and cross-checked against Mojang's version manifest on
+// every fresh download, so a changed or corrupted jar fails the build
+// instead of silently baking different game code.
+// ---------------------------------------------------------------------------
+project.ext.vanillaDir = file("$buildDir/vanilla")
+project.ext.vanillaClientSha1 = '37fd3c903861eeff3bc24b71eed48f828b5269c8'
+project.ext.vanillaMappingsSha1 = '374c6b789574afbdc901371207155661e0509e17'
+
+static String sha1Hex(File f) {
+    MessageDigest md = MessageDigest.getInstance('SHA-1')
+    f.withInputStream { input ->
+        byte[] buf = new byte[65536]
+        int n
+        while ((n = input.read(buf)) > 0) md.update(buf, 0, n)
+    }
+    return md.digest().collect { String.format('%02x', it) }.join('')
+}
+
+static byte[] fetchBytes(String url) {
+    URLConnection conn = new URL(url).openConnection()
+    conn.setRequestProperty('User-Agent', 'BakeCraft-Step7-build')
+    conn.connectTimeout = 30000
+    conn.readTimeout = 120000
+    return conn.inputStream.bytes
+}
+
+project.ext.vanillaAssetIndexSha1 = 'f3c4aa96e12951cd2781b3e1c0e8ab82bf719cf2'
+
+task fetchVanilla {
+    outputs.upToDateWhen { false }
+    doLast {
+        File dir = project.ext.vanillaDir
+        dir.mkdirs()
+        File clientJar = new File(dir, 'client.jar')
+        File mappings = new File(dir, 'client.txt')
+        File panoDir = new File(dir, 'panorama')
+        boolean panoCached = (0..5).every {
+            new File(panoDir, "panorama_${it}.png").exists()
+        }
+        if (clientJar.exists() && mappings.exists() && panoCached &&
+                sha1Hex(clientJar) == project.ext.vanillaClientSha1 &&
+                sha1Hex(mappings) == project.ext.vanillaMappingsSha1) {
+            println 'fetchVanilla: cached client.jar + client.txt + panorama, SHA-1 ok'
+            return
+        }
+        def manifest = new JsonSlurper().parseText(new String(
+            fetchBytes('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json'),
+            'UTF-8'))
+        def entry = manifest.versions.find { it.id == '1.16.5' }
+        if (entry == null) throw new GradleException('1.16.5 not in Mojang manifest')
+        def version = new JsonSlurper().parseText(
+            new String(fetchBytes(entry.url), 'UTF-8'))
+        def downloads = version.downloads
+        if (downloads.client.sha1 != project.ext.vanillaClientSha1 ||
+                downloads.client_mappings.sha1 != project.ext.vanillaMappingsSha1) {
+            throw new GradleException('Mojang manifest SHA-1 does not match pinned ' +
+                "1.16.5: client=${downloads.client.sha1} " +
+                "mappings=${downloads.client_mappings.sha1}")
+        }
+        clientJar.bytes = fetchBytes(downloads.client.url)
+        mappings.bytes = fetchBytes(downloads.client_mappings.url)
+        if (sha1Hex(clientJar) != project.ext.vanillaClientSha1 ||
+                sha1Hex(mappings) != project.ext.vanillaMappingsSha1) {
+            throw new GradleException('downloaded vanilla files failed SHA-1 check')
+        }
+        println "fetchVanilla: downloaded official 1.16.5 client.jar " +
+                "(${clientJar.length()} bytes) + client.txt " +
+                "(${mappings.length()} bytes), SHA-1 verified"
+        // Step 7: real title panorama faces live in the asset index,
+        // not the client jar (jar copies are placeholders). Download
+        // the index (SHA-1 pinned), then each face from Mojang's
+        // resource CDN; every object's SHA-1 is its hash, verified.
+        if (version.assetIndex.sha1 != project.ext.vanillaAssetIndexSha1) {
+            throw new GradleException('asset index SHA-1 does not match pinned ' +
+                "1.16: ${version.assetIndex.sha1}")
+        }
+        byte[] indexBytes = fetchBytes(version.assetIndex.url)
+        File indexFile = new File(dir, 'asset-index.json')
+        indexFile.bytes = indexBytes
+        if (sha1Hex(indexFile) != project.ext.vanillaAssetIndexSha1) {
+            throw new GradleException('downloaded asset index failed SHA-1 check')
+        }
+        def index = new JsonSlurper().parseText(new String(indexBytes, 'UTF-8'))
+        panoDir.mkdirs()
+        (0..5).each { i ->
+            String key = "minecraft/textures/gui/title/background/panorama_${i}.png"
+            def obj = index.objects[key]
+            if (obj == null) throw new GradleException("asset index missing ${key}")
+            String hash = obj.hash
+            File face = new File(panoDir, "panorama_${i}.png")
+            face.bytes = fetchBytes(
+                "https://resources.download.minecraft.net/${hash.substring(0, 2)}/${hash}")
+            if (sha1Hex(face) != hash) {
+                throw new GradleException("panorama_${i}.png failed SHA-1 check")
+            }
+            println "fetchVanilla: panorama_${i}.png ${face.length()} bytes SHA-1 ok"
+        }
+    }
+}
+
+task remapVanilla {
+    dependsOn fetchVanilla
+    inputs.file "$buildDir/vanilla/client.jar"
+    inputs.file "$buildDir/vanilla/client.txt"
+    outputs.file "$buildDir/vanilla/client-named.jar"
+    doLast {
+        MojangRemap remap = new MojangRemap()
+        remap.parse(file("$buildDir/vanilla/client.txt"))
+        remap.remapJar(file("$buildDir/vanilla/client.jar"),
+                       file("$buildDir/vanilla/client-named.jar"))
+    }
+}
+
+compileJava.dependsOn remapVanilla
+
+// Desktop JVM pre-flight: run the exact Step 6 sections against the
+// transformed fat jar before AOT. Catches remap/shim mistakes with a
+// readable trace in CI instead of only on the XR.
+task runVanillaDesktop(type: JavaExec) {
+    dependsOn 'shimJars'
+    dependsOn 'remapMainClasses'
+    classpath = files(sourceSets.main.output.classesDirs.files) +
+                files("$buildDir/shimmed-libs/bakecraft-shimmed.jar")
+    main = 'local.bakecraft.step7.DesktopMain'
+}
+
+
+task shimJars {
+    dependsOn remapVanilla
+    inputs.files configurations.shimLibs
+    inputs.file "$buildDir/vanilla/client-named.jar"
+    outputs.file "$buildDir/shimmed-libs/bakecraft-shimmed.jar"
+    outputs.upToDateWhen { false }
+    doLast {
+        // Sweep 1: collect lambda impl targets across all jars.
+        Set<String> widenMethods = new HashSet<String>()
+        Set<String> widenFields = new HashSet<String>()
+        Set<String> widenClasses = new HashSet<String>()
+        def sweepJars = configurations.shimLibs.files +
+            [file("$buildDir/vanilla/client-named.jar")]
+        sweepJars.each { jar ->
+            ZipFile zf = new ZipFile(jar)
+            try {
+                zf.entries().each { entry ->
+                    if (entry.name.endsWith('.class') &&
+                            !entry.name.startsWith('META-INF/versions/')) {
+                        byte[] bytes = zf.getInputStream(entry).bytes
+                        LambdaDesugar.recordHierarchy(bytes)
+                        LambdaDesugar.collect(bytes,
+                            widenMethods, widenFields, widenClasses)
+                        new ClassReader(bytes).accept(new RefAudit(),
+                            ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES)
+                    }
+                }
+            } finally { zf.close() }
+        }
+        println "shimJars sweep1: ${widenMethods.size()} lambda impl methods, " +
+                "${widenFields.size()} fields, ${widenClasses.size()} classes to widen"
+        println "shimJars audit: ${RefAudit.refs.size()} java.lang.invoke / " +
+                "java.nio.file references in fat jar:"
+        RefAudit.refs.keySet().sort().each { key ->
+            println "  audit-ref ${key}  e.g. ${RefAudit.refs[key]}"
+        }
+
+        // Sweep 2: desugar + shim-remap into one fat jar.
+        LambdaDesugar.totalDesugared = 0
+        File outFile = file("$buildDir/shimmed-libs/bakecraft-shimmed.jar")
+        outFile.parentFile.mkdirs()
+        Set<String> seen = new HashSet<String>()
+        int classes = 0
+        int skipped = 0
+        int generatedCount = 0
+        ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(outFile))
+        try {
+            // Step 7: real panorama faces from the asset index go in
+            // first so they win over any placeholder of the same name.
+            (0..5).each { i ->
+                File face = file("$buildDir/vanilla/panorama/panorama_${i}.png")
+                String outName = 'assets/minecraft/textures/gui/title/background/' +
+                        "panorama_${i}.png"
+                if (face.exists() && seen.add(outName)) {
+                    zos.putNextEntry(new ZipEntry(outName))
+                    zos.write(face.bytes)
+                    zos.closeEntry()
+                }
+            }
+            // patchy first: it carries patched copies of log4j JndiLookup
+            // and netty Bootstrap that must win over the stock classes.
+            // Vanilla classes ride in the same fat jar so they get the
+            // identical lambda-desugar + Java 8 shim treatment as the
+            // libraries. patchy still first (its patched log4j/netty
+            // classes must win); vanilla names never collide with libs.
+            def jars = (configurations.shimLibs.files +
+                        [file("$buildDir/vanilla/client-named.jar")]).sort { a, b ->
+                int pa = a.name.startsWith('patchy') ? 0 : 1
+                int pb = b.name.startsWith('patchy') ? 0 : 1
+                pa != pb ? pa - pb : a.name <=> b.name
+            }
+            jars.each { jar ->
+                ZipFile zf = new ZipFile(jar)
+                try {
+                    zf.entries().each { entry ->
+                        String name = entry.name
+                        if (entry.isDirectory()) return
+                        if (name == 'module-info.class') return
+                        if (name.startsWith('META-INF/versions/')) return
+                        if (name.startsWith('META-INF/') &&
+                                (name.endsWith('.SF') || name.endsWith('.DSA') ||
+                                 name.endsWith('.RSA'))) return
+                        byte[] bytes = zf.getInputStream(entry).bytes
+                        String outName = name
+                        if (name.endsWith('.class')) {
+                            List result = LambdaDesugar.transform(bytes,
+                                widenMethods, widenFields, widenClasses)
+                            if (result != null) {
+                                bytes = (byte[]) result[0]
+                                ((Map) result[1]).each { genName, genBytes ->
+                                    String genOut = ShimRemapper.mapName(genName) + '.class'
+                                    if (seen.add(genOut)) {
+                                        zos.putNextEntry(new ZipEntry(genOut))
+                                        zos.write(ShimTool.remap((byte[]) genBytes))
+                                        zos.closeEntry()
+                                        generatedCount++
+                                        classes++
+                                    }
+                                }
+                            }
+                            outName = ShimRemapper.mapName(
+                                name.substring(0, name.length() - 6)) + '.class'
+                            bytes = ShimTool.remap(bytes)
+                        } else {
+                            outName = RewriteMethodVisitor.remapString(name)
+                            if (name.startsWith('META-INF/services/')) {
+                                // Service file names are dotted class
+                                // names; remap the suffix too (e.g.
+                                // commons-logging LogFactory).
+                                outName = 'META-INF/services/' +
+                                    RewriteMethodVisitor.remapString(
+                                        name.substring('META-INF/services/'.length()))
+                            }
+                            // Text resources (service files etc.) can name
+                            // shim classes in dotted form. Binary resources
+                            // (ICU .res data, authlib .der key) must pass
+                            // through untouched: only rewrite plausible
+                            // text files.
+                            if (name.endsWith('.properties') ||
+                                    name.contains('META-INF/services/') ||
+                                    name.endsWith('.MF')) {
+                                String text = new String(bytes, 'UTF-8')
+                                String fixed = text
+                                    .replace('java8.util.function.', 'bakecraft.shim.function.')
+                                    .replace('java8.util.stream.', 'bakecraft.shim.stream.')
+                                    .replace('java8.util.concurrent.', 'bakecraft.shim.concurrent.')
+                                    .replace('java8.util.', 'bakecraft.shim.')
+                                    .replace('java8.lang.', 'bakecraft.shim.lang.')
+                                    .replace('java.time.', 'bakecraft.shim.time.')
+                                    .replace('org.apache.http.', 'bakecraft.http.')
+                                    .replace('org.apache.commons.codec.', 'bakecraft.codec.')
+                                    .replace('org.apache.commons.logging.', 'bakecraft.logging.')
+                                if (fixed != text) bytes = fixed.getBytes('UTF-8')
+                            }
+                        }
+                        if (!seen.add(outName)) { skipped++; return }
+                        zos.putNextEntry(new ZipEntry(outName))
+                        zos.write(bytes)
+                        zos.closeEntry()
+                        if (outName.endsWith('.class')) classes++
+                    }
+                } finally { zf.close() }
+            }
+        } finally { zos.close() }
+        println "shimJars: ${classes} classes (${generatedCount} generated lambda classes, " +
+                "${LambdaDesugar.totalDesugared} invokedynamic sites desugared, " +
+                "${skipped} duplicates skipped) into ${outFile.name}"
+    }
+}
+
+task remapMainClasses {
+    dependsOn compileJava
+    outputs.upToDateWhen { false }
+    doLast {
+        Set<String> widenMethods = new HashSet<String>()
+        Set<String> widenFields = new HashSet<String>()
+        Set<String> widenClasses = new HashSet<String>()
+        def classFiles = []
+        sourceSets.main.output.classesDirs.files.each { dir ->
+            if (dir.exists()) {
+                fileTree(dir: dir, include: '**/*.class').each { f ->
+                    classFiles.add(f)
+                    LambdaDesugar.recordHierarchy(f.bytes)
+                    LambdaDesugar.collect(f.bytes, widenMethods, widenFields, widenClasses)
+                }
+            }
+        }
+        int count = 0
+        classFiles.each { f ->
+            List result = LambdaDesugar.transform(f.bytes,
+                widenMethods, widenFields, widenClasses)
+            byte[] bytes = result != null ? (byte[]) result[0] : f.bytes
+            if (result != null) {
+                ((Map) result[1]).each { genName, genBytes ->
+                    File genFile = new File(f.parentFile.parentFile.parentFile,
+                        genName + '.class')
+                    // genName is an internal name; resolve against classes dir root
+                    sourceSets.main.output.classesDirs.files.each { dir ->
+                        File candidate = new File(dir, genName + '.class')
+                        candidate.parentFile.mkdirs()
+                        candidate.bytes = ShimTool.remap((byte[]) genBytes)
+                    }
+                }
+            }
+            f.bytes = ShimTool.remap(bytes)
+            count++
+        }
+        println "remapMainClasses: ${count} own classes desugared+remapped"
+    }
+}
+
+robovm { archs = 'arm64'; iosSkipSigning = true }
+[robovmInstall, robovmArchive, createIPA].each {
+    it.dependsOn build
+    it.dependsOn shimJars
+    it.dependsOn remapMainClasses
+}
+jar.dependsOn remapMainClasses

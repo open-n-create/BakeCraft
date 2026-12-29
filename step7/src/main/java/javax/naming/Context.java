@@ -1,0 +1,35 @@
+package javax.naming;
+import java.util.Hashtable;
+public interface Context {
+    String INITIAL_CONTEXT_FACTORY = "java.naming.factory.initial";
+    String PROVIDER_URL = "java.naming.provider.url";
+    Object lookup(Name name) throws NamingException;
+    Object lookup(String name) throws NamingException;
+    void bind(Name name, Object obj) throws NamingException;
+    void bind(String name, Object obj) throws NamingException;
+    void rebind(Name name, Object obj) throws NamingException;
+    void rebind(String name, Object obj) throws NamingException;
+    void unbind(Name name) throws NamingException;
+    void unbind(String name) throws NamingException;
+    void rename(Name oldName, Name newName) throws NamingException;
+    void rename(String oldName, String newName) throws NamingException;
+    NamingEnumeration<NameClassPair> list(Name name) throws NamingException;
+    NamingEnumeration<NameClassPair> list(String name) throws NamingException;
+    NamingEnumeration<Binding> listBindings(Name name) throws NamingException;
+    NamingEnumeration<Binding> listBindings(String name) throws NamingException;
+    void destroySubcontext(Name name) throws NamingException;
+    void destroySubcontext(String name) throws NamingException;
+    Context createSubcontext(Name name) throws NamingException;
+    Context createSubcontext(String name) throws NamingException;
+    Object lookupLink(Name name) throws NamingException;
+    Object lookupLink(String name) throws NamingException;
+    NameParser getNameParser(Name name) throws NamingException;
+    NameParser getNameParser(String name) throws NamingException;
+    Name composeName(Name name, Name prefix) throws NamingException;
+    String composeName(String name, String prefix) throws NamingException;
+    Object addToEnvironment(String propName, Object propVal) throws NamingException;
+    Object removeFromEnvironment(String propName) throws NamingException;
+    Hashtable<?,?> getEnvironment() throws NamingException;
+    void close() throws NamingException;
+    String getNameInNamespace() throws NamingException;
+}

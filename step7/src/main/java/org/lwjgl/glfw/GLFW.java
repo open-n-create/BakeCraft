@@ -1,0 +1,217 @@
+package org.lwjgl.glfw;
+
+import org.lwjgl.PointerBuffer;
+
+/**
+ * BakeCraft LWJGL shim: org.lwjgl.glfw.GLFW over UIKit.
+ * UIKit owns the real window/context; this keeps vanilla Window /
+ * InputConstants / MouseHandler / KeyboardHandler call shapes working:
+ * fake window+monitor handles, framebuffer size from the GLKView
+ * drawable (attach()), and a callback registry that UIKit touches feed
+ * via injectTouch/injectKey. Desktop pre-flight uses the default size.
+ */
+public final class GLFW {
+    private GLFW() {}
+
+    public static final int GLFW_TRUE = 1, GLFW_FALSE = 0;
+    public static final int GLFW_RELEASE = 0, GLFW_PRESS = 1, GLFW_REPEAT = 2;
+    public static final int GLFW_CONTEXT_VERSION_MAJOR = 0x00022002;
+    public static final int GLFW_CONTEXT_VERSION_MINOR = 0x00022003;
+    public static final int GLFW_OPENGL_PROFILE = 0x00022008;
+    public static final int GLFW_OPENGL_CORE_PROFILE = 0x00032001;
+    public static final int GLFW_OPENGL_FORWARD_COMPAT = 0x00022006;
+    public static final int GLFW_RESIZABLE = 0x00020003;
+    public static final int GLFW_VISIBLE = 0x00020004;
+    public static final int GLFW_DECORATED = 0x00020005;
+    public static final int GLFW_CLIENT_API = 0x00022001;
+    public static final int GLFW_OPENGL_API = 0x00030001;
+    public static final int GLFW_CURSOR = 0x00033001;
+    public static final int GLFW_CURSOR_NORMAL = 0x00034001;
+    public static final int GLFW_CURSOR_HIDDEN = 0x00034002;
+    public static final int GLFW_CURSOR_DISABLED = 0x00034003;
+    public static final int GLFW_RAW_MOUSE_MOTION = 0x00033005;
+    public static final int GLFW_MOUSE_BUTTON_LEFT = 0;
+    public static final int GLFW_MOUSE_BUTTON_RIGHT = 1;
+    public static final int GLFW_MOUSE_BUTTON_MIDDLE = 2;
+    public static final int GLFW_KEY_ESCAPE = 256;
+    public static final int GLFW_KEY_ENTER = 257;
+    public static final int GLFW_KEY_TAB = 258;
+    public static final int GLFW_KEY_BACKSPACE = 259;
+    public static final int GLFW_KEY_SPACE = 32;
+    public static final int GLFW_MOD_SHIFT = 0x0001;
+    public static final int GLFW_MOD_CONTROL = 0x0002;
+    public static final int GLFW_MOD_ALT = 0x0004;
+    public static final int GLFW_MOD_SUPER = 0x0008;
+    public static final int GLFW_NO_ERROR = 0;
+    public static final int GLFW_CONNECTED = 0x00040001;
+    public static final int GLFW_DISCONNECTED = 0x00040002;
+
+    private static int width = 854, height = 480;
+    private static boolean attached;
+    private static boolean shouldClose;
+    private static double startSeconds = System.nanoTime() / 1.0e9;
+    private static String title = "";
+    private static double cursorX, cursorY;
+    private static final boolean[] buttons = new boolean[8];
+    private static final boolean[] keys = new boolean[512];
+
+    private static GLFWErrorCallbackI errorCb;
+    private static GLFWCursorPosCallbackI cursorPosCb;
+    private static GLFWMouseButtonCallbackI mouseButtonCb;
+    private static GLFWScrollCallbackI scrollCb;
+    private static GLFWDropCallbackI dropCb;
+    private static GLFWKeyCallbackI keyCb;
+    private static GLFWCharModsCallbackI charModsCb;
+    private static GLFWCursorEnterCallbackI cursorEnterCb;
+    private static GLFWFramebufferSizeCallbackI framebufferSizeCb;
+    private static GLFWWindowFocusCallbackI windowFocusCb;
+    private static GLFWWindowPosCallbackI windowPosCb;
+    private static GLFWWindowSizeCallbackI windowSizeCb;
+
+    /** Called by the iOS host (Main) once the GLKView exists / resizes. */
+    public static void attach(int drawableWidth, int drawableHeight) {
+        boolean changed = width != drawableWidth || height != drawableHeight;
+        width = drawableWidth;
+        height = drawableHeight;
+        attached = true;
+        if (changed && framebufferSizeCb != null) framebufferSizeCb.invoke(1L, width, height);
+        if (changed && windowSizeCb != null) windowSizeCb.invoke(1L, width, height);
+    }
+    public static boolean isAttached() { return attached; }
+
+    // --- input injection from UIKit touches (Main) ---
+    public static void injectCursorPos(double x, double y) {
+        cursorX = x; cursorY = y;
+        if (cursorPosCb != null) cursorPosCb.invoke(1L, x, y);
+    }
+    public static void injectMouseButton(int button, int action, double x, double y) {
+        cursorX = x; cursorY = y;
+        if (button >= 0 && button < buttons.length) buttons[button] = action == GLFW_PRESS;
+        if (cursorPosCb != null) cursorPosCb.invoke(1L, x, y);
+        if (mouseButtonCb != null) mouseButtonCb.invoke(1L, button, action, 0);
+    }
+    public static void injectKey(int key, int action) {
+        if (key >= 0 && key < keys.length) keys[key] = action != GLFW_RELEASE;
+        if (keyCb != null) keyCb.invoke(1L, key, 0, action, 0);
+    }
+    public static double cursorX() { return cursorX; }
+    public static double cursorY() { return cursorY; }
+
+    public static boolean glfwInit() { return true; }
+    public static void glfwTerminate() {}
+    public static void glfwDefaultWindowHints() {}
+    public static void glfwWindowHint(int hint, int value) {}
+    public static long glfwCreateWindow(int w, int h, CharSequence t, long monitor, long share) {
+        if (!attached && w > 0 && h > 0) { width = w; height = h; }
+        title = t == null ? "" : t.toString();
+        return 1L;
+    }
+    public static void glfwDestroyWindow(long window) {}
+    public static void glfwMakeContextCurrent(long window) {}
+    public static void glfwSwapInterval(int interval) {}
+    public static boolean glfwWindowShouldClose(long window) { return shouldClose; }
+    public static void glfwSetWindowShouldClose(long window, boolean v) { shouldClose = v; }
+    public static void glfwPollEvents() {}
+    public static void glfwWaitEventsTimeout(double timeout) {}
+    public static void glfwSwapBuffers(long window) {}
+    public static double glfwGetTime() { return System.nanoTime() / 1.0e9 - startSeconds; }
+    public static void glfwSetWindowTitle(long window, CharSequence t) { title = t == null ? "" : t.toString(); }
+    public static String getTitle() { return title; }
+    public static int getFramebufferWidth() { return width; }
+    public static int getFramebufferHeight() { return height; }
+
+    public static long glfwGetPrimaryMonitor() { return 2L; }
+    public static PointerBuffer glfwGetMonitors() {
+        PointerBuffer buf = new PointerBuffer(1);
+        buf.put(0, 2L);
+        return buf;
+    }
+    public static long glfwGetCurrentContext() { return 1L; }
+    public static long glfwGetWindowMonitor(long window) { return 0L; }
+    public static void glfwSetWindowMonitor(long window, long monitor, int x, int y, int w, int h, int refresh) {
+        if (w > 0 && h > 0 && !attached) { width = w; height = h; }
+    }
+    public static GLFWVidMode glfwGetVideoMode(long monitor) { return new GLFWVidMode(width, height); }
+    public static GLFWVidMode.Buffer glfwGetVideoModes(long monitor) {
+        return new GLFWVidMode.Buffer(new GLFWVidMode[] { new GLFWVidMode(width, height) });
+    }
+    public static void glfwGetMonitorPos(long monitor, int[] x, int[] y) {
+        if (x != null && x.length > 0) x[0] = 0;
+        if (y != null && y.length > 0) y[0] = 0;
+    }
+    public static void glfwGetFramebufferSize(long window, int[] w, int[] h) {
+        if (w != null && w.length > 0) w[0] = width;
+        if (h != null && h.length > 0) h[0] = height;
+    }
+    public static void glfwGetWindowPos(long window, int[] x, int[] y) {
+        if (x != null && x.length > 0) x[0] = 0;
+        if (y != null && y.length > 0) y[0] = 0;
+    }
+    public static void glfwGetWindowSize(long window, int[] w, int[] h) { glfwGetFramebufferSize(window, w, h); }
+    public static void glfwSetWindowIcon(long window, GLFWImage.Buffer images) {}
+    public static int glfwGetError(PointerBuffer description) { return GLFW_NO_ERROR; }
+    public static int glfwGetKey(long window, int key) {
+        return key >= 0 && key < keys.length && keys[key] ? GLFW_PRESS : GLFW_RELEASE;
+    }
+    public static int glfwGetMouseButton(long window, int button) {
+        return button >= 0 && button < buttons.length && buttons[button] ? GLFW_PRESS : GLFW_RELEASE;
+    }
+    public static void glfwSetCursorPos(long window, double x, double y) { cursorX = x; cursorY = y; }
+    public static void glfwSetInputMode(long window, int mode, int value) {}
+    public static int glfwGetInputMode(long window, int mode) { return GLFW_CURSOR_NORMAL; }
+    public static boolean glfwRawMouseMotionSupported() { return false; }
+    public static String glfwGetClipboardString(long window) { return ""; }
+    public static void glfwSetClipboardString(long window, CharSequence s) {}
+    public static String glfwGetKeyName(int key, int scancode) { return null; }
+    public static int glfwGetKeyScancode(int key) { return 0; }
+
+    public static GLFWErrorCallback glfwSetErrorCallback(GLFWErrorCallbackI cb) {
+        GLFWErrorCallbackI old = errorCb; errorCb = cb;
+        return old == null ? null : GLFWErrorCallback.create(old);
+    }
+    public static GLFWCursorPosCallback glfwSetCursorPosCallback(long w, GLFWCursorPosCallbackI cb) {
+        GLFWCursorPosCallbackI old = cursorPosCb; cursorPosCb = cb;
+        return old == null ? null : GLFWCursorPosCallback.create(old);
+    }
+    public static GLFWMouseButtonCallback glfwSetMouseButtonCallback(long w, GLFWMouseButtonCallbackI cb) {
+        GLFWMouseButtonCallbackI old = mouseButtonCb; mouseButtonCb = cb;
+        return old == null ? null : GLFWMouseButtonCallback.create(old);
+    }
+    public static GLFWScrollCallback glfwSetScrollCallback(long w, GLFWScrollCallbackI cb) {
+        GLFWScrollCallbackI old = scrollCb; scrollCb = cb;
+        return old == null ? null : GLFWScrollCallback.create(old);
+    }
+    public static GLFWDropCallback glfwSetDropCallback(long w, GLFWDropCallbackI cb) {
+        GLFWDropCallbackI old = dropCb; dropCb = cb;
+        return old == null ? null : GLFWDropCallback.create(old);
+    }
+    public static GLFWKeyCallback glfwSetKeyCallback(long w, GLFWKeyCallbackI cb) {
+        GLFWKeyCallbackI old = keyCb; keyCb = cb;
+        return old == null ? null : GLFWKeyCallback.create(old);
+    }
+    public static GLFWCharModsCallback glfwSetCharModsCallback(long w, GLFWCharModsCallbackI cb) {
+        GLFWCharModsCallbackI old = charModsCb; charModsCb = cb;
+        return old == null ? null : GLFWCharModsCallback.create(old);
+    }
+    public static GLFWCursorEnterCallback glfwSetCursorEnterCallback(long w, GLFWCursorEnterCallbackI cb) {
+        GLFWCursorEnterCallbackI old = cursorEnterCb; cursorEnterCb = cb;
+        return old == null ? null : GLFWCursorEnterCallback.create(old);
+    }
+    public static GLFWFramebufferSizeCallback glfwSetFramebufferSizeCallback(long w, GLFWFramebufferSizeCallbackI cb) {
+        GLFWFramebufferSizeCallbackI old = framebufferSizeCb; framebufferSizeCb = cb;
+        return old == null ? null : GLFWFramebufferSizeCallback.create(old);
+    }
+    public static GLFWWindowFocusCallback glfwSetWindowFocusCallback(long w, GLFWWindowFocusCallbackI cb) {
+        GLFWWindowFocusCallbackI old = windowFocusCb; windowFocusCb = cb;
+        return old == null ? null : GLFWWindowFocusCallback.create(old);
+    }
+    public static GLFWWindowPosCallback glfwSetWindowPosCallback(long w, GLFWWindowPosCallbackI cb) {
+        GLFWWindowPosCallbackI old = windowPosCb; windowPosCb = cb;
+        return old == null ? null : GLFWWindowPosCallback.create(old);
+    }
+    public static GLFWWindowSizeCallback glfwSetWindowSizeCallback(long w, GLFWWindowSizeCallbackI cb) {
+        GLFWWindowSizeCallbackI old = windowSizeCb; windowSizeCb = cb;
+        return old == null ? null : GLFWWindowSizeCallback.create(old);
+    }
+    public static GLFWMonitorCallback glfwSetMonitorCallback(GLFWMonitorCallbackI cb) { return null; }
+}
