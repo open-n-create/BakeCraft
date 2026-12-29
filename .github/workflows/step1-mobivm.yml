@@ -1,0 +1,65 @@
+name: BakeCraft Step1 MobiVM AOT
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'step1/**'
+      - '.github/workflows/step1-mobivm.yml'
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Gradle 7.6.4
+        run: |
+          curl -fsSL -o /tmp/gradle.zip https://services.gradle.org/distributions/gradle-7.6.4-bin.zip
+          unzip -q /tmp/gradle.zip -d /tmp
+          echo "/tmp/gradle-7.6.4/bin" >> "$GITHUB_PATH"
+      - name: Versions
+        run: |
+          java -version
+          gradle -v
+          xcodebuild -version
+          ls /Applications | grep -i xcode || true
+      - name: AOT compile with MobiVM (unsigned install)
+        working-directory: step1
+        run: |
+          mkdir -p resources
+          gradle --no-daemon -Probovm.archs=arm64 robovmInstall --stacktrace 2>&1 | tee /tmp/build.log
+          echo "--- build tree ---"
+          find build -maxdepth 4 | head -n 100
+      - name: Package unsigned IPA and verify
+        run: |
+          set -e
+          APP=$(find step1/build -name '*.app' -maxdepth 5 | head -n 1)
+          echo "APP=$APP"
+          test -n "$APP"
+          ls -la "$APP"
+          EXE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")
+          echo "EXE=$EXE"
+          file "$APP/$EXE"
+          lipo -info "$APP/$EXE" || true
+          mkdir -p /tmp/Payload out
+          cp -R "$APP" /tmp/Payload/
+          (cd /tmp && zip -qr "$GITHUB_WORKSPACE/out/BakeCraftStep1-unsigned.ipa" Payload)
+          ls -lh out/
+          shasum -a 256 out/BakeCraftStep1-unsigned.ipa | tee out/sha256.txt
+          unzip -l out/BakeCraftStep1-unsigned.ipa | head -n 50
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: BakeCraftStep1-unsigned-ipa
+          path: out/
+          retention-days: 14
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: step1-build-log
+          path: /tmp/build.log
+          retention-days: 14

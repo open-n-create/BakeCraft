@@ -1,0 +1,21 @@
+<config>
+  <executableName>BakeCraftStep1</executableName>
+  <mainClass>local.bakecraft.step1.Main</mainClass>
+  <os>ios</os>
+  <arch>arm64</arch>
+  <target>ios</target>
+  <iosInfoPList>Info.plist.xml</iosInfoPList>
+  <resources>
+    <resource>
+      <directory>resources</directory>
+    </resource>
+  </resources>
+  <frameworks>
+    <framework>UIKit</framework>
+    <framework>Foundation</framework>
+    <framework>CoreGraphics</framework>
+  </frameworks>
+  <libs>
+    <lib>z</lib>
+  </libs>
+</config>
