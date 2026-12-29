@@ -4,8 +4,34 @@ on:
     paths: ['step7/**', '.github/workflows/step7-mobivm.yml', 'STEP7_NOTES.md']
   workflow_dispatch:
 jobs:
+  # Desktop JVM pre-flight on Ubuntu: fetch+remap official vanilla,
+  # build the transformed fat jar, run the Step 7 sections on the
+  # JVM. Fast and queue-free, so a section failure is diagnosed in
+  # minutes instead of after the macOS queue (round 8: macos-15
+  # jobs cancelled in queue three times). Evidence the vanilla
+  # code runs; it does not prove the XR AOT run.
+  desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '7.6.4' }
+      - name: Vanilla sections desktop pre-flight
+        working-directory: step7
+        run: |
+          set -o pipefail
+          gradle --no-daemon runVanillaDesktop 2>&1 | tee desktop.log
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: step7-desktop-log
+          path: step7/desktop.log
   build:
-    runs-on: macos-15
+    needs: desktop
+    runs-on: macos-14
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -13,14 +39,6 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '7.6.4' }
-      # Desktop JVM pre-flight: fetch+remap official vanilla, build the
-      # transformed fat jar, run the Step 7 sections on the JVM. This is
-      # evidence the vanilla code runs; it does not prove the XR AOT run.
-      - name: Vanilla sections desktop pre-flight
-        working-directory: step7
-        run: |
-          set -o pipefail
-          gradle --no-daemon runVanillaDesktop 2>&1 | tee desktop.log
       - name: AOT compile Step 7
         working-directory: step7
         run: |
@@ -43,11 +61,8 @@ jobs:
             BakeCraftStep7-unsigned.ipa
             sha256.txt
             step7/build.log
-            step7/desktop.log
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: step7-build-log
-          path: |
-            step7/build.log
-            step7/desktop.log
+          path: step7/build.log
