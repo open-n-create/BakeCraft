@@ -91,3 +91,20 @@ code executes on a JVM. CI green additionally proves MobiVM AOT
 compile + link on macOS. Neither proves the XR run: RoboVM runtime
 gaps (reflection, `java.time`, executors, log4j discovery) are exactly
 what Brandon's phone test answers, section by section.
+
+## AOT round 2: phantom trap types (run 52573563483)
+
+First macOS run: desktop pre-flight green in CI too, `robovmInstall`
+failed with Soot's "Exception reference used other than as the first
+statement of an exception handler" and no class name. Scanning the
+transformed fat jar through robovm-soot locally named exactly two
+methods: `VanillaPackResources.getResources` and
+`MinecraftServerStatistics.registerJmxMonitoring`. Both are multi-catch
+handlers whose trap types (`java.nio.file.NoSuchFileException`,
+`javax.management.*`) are phantom classes in RoboVM's runtime; Soot
+cannot build the handler. Fix: stub exception classes for all 20
+phantom trap types in the fat jar (nio.file, javax.management, jms,
+mail, xml.stream, swing.text, awt.dnd, disruptor, lz4, gss, xz),
+verified locally to make both methods convert cleanly. The stubs only
+need to exist as Throwable subtypes; the APIs that would throw them
+are absent on iOS.
