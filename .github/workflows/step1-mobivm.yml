@@ -37,20 +37,23 @@ jobs:
       - name: Package unsigned IPA and verify
         run: |
           set -e
-          APP=$(find step1/build -name '*.app' -maxdepth 5 | head -n 1)
-          echo "APP=$APP"
-          test -n "$APP"
-          ls -la "$APP"
-          EXE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")
-          echo "EXE=$EXE"
-          file "$APP/$EXE"
-          lipo -info "$APP/$EXE" || true
-          mkdir -p /tmp/Payload out
-          cp -R "$APP" /tmp/Payload/
+          # robovmInstall puts app contents in step1/build/robovm
+          SRC=step1/build/robovm
+          ls -la "$SRC"
+          test -f "$SRC/BakeCraftStep1"
+          test -f "$SRC/Info.plist"
+          file "$SRC/BakeCraftStep1"
+          lipo -info "$SRC/BakeCraftStep1" || true
+          rm -rf /tmp/Payload out
+          mkdir -p /tmp/Payload/BakeCraftStep1.app out
+          cp "$SRC/BakeCraftStep1" /tmp/Payload/BakeCraftStep1.app/
+          cp "$SRC/Info.plist" /tmp/Payload/BakeCraftStep1.app/
+          chmod +x /tmp/Payload/BakeCraftStep1.app/BakeCraftStep1
+          /usr/libexec/PlistBuddy -c 'Print' /tmp/Payload/BakeCraftStep1.app/Info.plist
           (cd /tmp && zip -qr "$GITHUB_WORKSPACE/out/BakeCraftStep1-unsigned.ipa" Payload)
           ls -lh out/
           shasum -a 256 out/BakeCraftStep1-unsigned.ipa | tee out/sha256.txt
-          unzip -l out/BakeCraftStep1-unsigned.ipa | head -n 50
+          unzip -l out/BakeCraftStep1-unsigned.ipa
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
