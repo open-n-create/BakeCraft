@@ -80,6 +80,23 @@ public final class MemoryUtil {
         return register(b);
     }
 
+    // View of registered memory at address (NativeImage read
+    // callback writes stream bytes through this).
+    public static ByteBuffer memByteBuffer(long address, int capacity) {
+        ByteBuffer b = resolve(address);
+        if (b == null) return ByteBuffer.allocate(capacity);
+        ByteBuffer d = b.duplicate();
+        int o = resolveOffset(address);
+        d.position(o);
+        d.limit(Math.min(b.capacity(), o + capacity));
+        return d.slice();
+    }
+    public static java.nio.IntBuffer memIntBuffer(long address, int capacity) {
+        return memByteBuffer(address, capacity * 4).asIntBuffer();
+    }
+    public static java.nio.FloatBuffer memFloatBuffer(long address, int capacity) {
+        return memByteBuffer(address, capacity * 4).asFloatBuffer();
+    }
     public static byte memGetByte(long address) {
         ByteBuffer b = resolve(address);
         return b == null ? 0 : b.get(resolveOffset(address));
