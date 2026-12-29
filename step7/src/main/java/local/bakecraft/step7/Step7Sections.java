@@ -191,7 +191,7 @@ public final class Step7Sections {
                 CompletableFuture<Void> done = resources.reload(
                         DIRECT, DIRECT, packs,
                         CompletableFuture.completedFuture(
-                                com.mojang.datafixers.util.Unit.INSTANCE));
+                                net.minecraft.util.Unit.INSTANCE));
                 done.join();
                 font = fontManager.createFont();
                 return "step7 font lineHeight=" + font.lineHeight
