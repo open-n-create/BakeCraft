@@ -1,0 +1,49 @@
+package org.lwjgl.stb;
+import java.nio.ByteBuffer;
+import java.nio.IntBuffer;
+import bakecraft.shim.PngDecoder;
+import org.lwjgl.system.MemoryUtil;
+/**
+ * BakeCraft shim: stb_image over the pure-Java PNG decoder.
+ * Vanilla textures are PNG; JPEG/other stb formats are not decoded.
+ */
+public final class STBImage {
+    private STBImage() {}
+    private static String failure = "";
+    public static ByteBuffer stbi_load_from_memory(ByteBuffer buffer, IntBuffer x, IntBuffer y,
+                                                   IntBuffer channelsInFile, int desiredChannels) {
+        try {
+            // Vanilla TextureUtil.readResource returns the buffer with
+            // position at end-of-data (no flip); LWJGL stb reads from
+            // the buffer start. Treat [0, position) as the image when
+            // position > 0, else the remaining bytes.
+            ByteBuffer d = buffer.duplicate();
+            byte[] data;
+            if (d.position() > 0) {
+                data = new byte[d.position()];
+                d.position(0);
+                d.get(data);
+            } else {
+                data = new byte[d.remaining()];
+                d.get(data);
+            }
+            PngDecoder.Image img = PngDecoder.decode(data);
+            if (x != null && x.remaining() > 0) x.put(x.position(), img.width);
+            if (y != null && y.remaining() > 0) y.put(y.position(), img.height);
+            if (channelsInFile != null && channelsInFile.remaining() > 0)
+                channelsInFile.put(channelsInFile.position(), 4);
+            ByteBuffer out = MemoryUtil.memAlloc(img.rgba.length);
+            out.put(img.rgba);
+            out.flip();
+            failure = "";
+            return out;
+        } catch (Exception e) {
+            failure = String.valueOf(e.getMessage());
+            return null;
+        }
+    }
+    public static String stbi_failure_reason() { return failure; }
+    public static void stbi_image_free(ByteBuffer image) {}
+    public static void nstbi_image_free(long image) {}
+    public static void stbi_set_flip_vertically_on_load(boolean flip) {}
+}
