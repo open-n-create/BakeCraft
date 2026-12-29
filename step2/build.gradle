@@ -1,0 +1,27 @@
+buildscript {
+    repositories { mavenCentral() }
+    dependencies { classpath 'com.mobidevelop.robovm:robovm-gradle-plugin:2.3.24' }
+}
+apply plugin: 'java'
+apply plugin: 'robovm'
+repositories {
+    mavenCentral()
+    maven { url 'https://libraries.minecraft.net/' }
+}
+sourceCompatibility = 1.8
+targetCompatibility = 1.8
+dependencies {
+    implementation 'com.mobidevelop.robovm:robovm-rt:2.3.24'
+    implementation 'com.mobidevelop.robovm:robovm-cocoatouch:2.3.24'
+    // Exact vanilla 1.16.5 library versions (pure-Java subset)
+    implementation 'com.google.code.gson:gson:2.8.0'
+    implementation 'com.google.guava:guava:21.0'
+    implementation 'it.unimi.dsi:fastutil:8.2.1'
+    implementation 'org.apache.commons:commons-lang3:3.5'
+    implementation 'net.sf.jopt-simple:jopt-simple:5.0.3'
+    implementation 'io.netty:netty-all:4.1.25.Final'
+    implementation 'com.mojang:brigadier:1.0.17'
+    implementation 'com.mojang:datafixerupper:4.0.26'
+}
+robovm { archs = 'arm64'; iosSkipSigning = true }
+[robovmInstall, robovmArchive, createIPA].each { it.dependsOn build }
