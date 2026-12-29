@@ -42,6 +42,30 @@ public final class STBImage {
             return null;
         }
     }
+    // NativeImage.read(InputStream) path (TextureAtlas sprite
+    // loading during resource reload): pull the whole stream
+    // through the callback, then decode as from-memory.
+    public static ByteBuffer stbi_load_from_callbacks(
+            STBIReadCallbackI callback, long user,
+            IntBuffer x, IntBuffer y, IntBuffer channelsInFile,
+            int desiredChannels) {
+        java.io.ByteArrayOutputStream bos =
+                new java.io.ByteArrayOutputStream();
+        ByteBuffer chunk = MemoryUtil.memAlloc(8192);
+        long address = MemoryUtil.memAddress(chunk);
+        int read;
+        while ((read = callback.invoke(user, address, 8192)) > 0) {
+            ByteBuffer d = chunk.duplicate();
+            d.position(0);
+            d.limit(read);
+            byte[] bytes = new byte[read];
+            d.get(bytes);
+            bos.write(bytes, 0, read);
+        }
+        ByteBuffer data = ByteBuffer.wrap(bos.toByteArray());
+        return stbi_load_from_memory(data, x, y, channelsInFile,
+                desiredChannels);
+    }
     public static String stbi_failure_reason() { return failure; }
     public static void stbi_image_free(ByteBuffer image) {}
     public static void nstbi_image_free(long image) {}
