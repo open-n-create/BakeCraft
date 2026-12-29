@@ -415,6 +415,10 @@ class ShimRemapper extends Remapper {
             'java8/lang/'            : 'bakecraft/shim/lang/',
             'java/util/function/'    : 'bakecraft/shim/function/',
             'java/util/stream/'      : 'bakecraft/shim/stream/',
+            // RoboVM's runtime bundles an old Android httpclient under
+            // org.apache.http.* and it shadows vanilla's 4.3.3 classes
+            // (XR: URLEncodedUtils.encPath NoSuchMethod). Rename ours.
+            'org/apache/http/'       : 'bakecraft/http/',
         ]
         for (e in prefixes) {
             if (n.startsWith(e.key)) return e.value + n.substring(e.key.length())
@@ -542,6 +546,38 @@ class RewriteMethodVisitor extends MethodVisitor {
                  'floorDiv', 'floorMod'].contains(name)) {
             return ['bakecraft/shim/Java8', name, desc]
         }
+        if (owner == 'java/security/MessageDigest' && name == 'getInstance') {
+            return ['bakecraft/shim/Digests', 'getInstance', desc]
+        }
+        if (owner == 'java/util/Locale') {
+            if (name == 'getScript') {
+                return ['bakecraft/shim/Java8', 'localeScript',
+                        '(Ljava/util/Locale;)Ljava/lang/String;']
+            }
+            if (name == 'getDisplayScript') {
+                return ['bakecraft/shim/Java8', 'localeDisplayScript',
+                        '(Ljava/util/Locale;' + desc.substring(1)]
+            }
+            if (name == 'toLanguageTag') {
+                return ['bakecraft/shim/Java8', 'localeToLanguageTag',
+                        '(Ljava/util/Locale;)Ljava/lang/String;']
+            }
+            if (name == 'forLanguageTag') {
+                return ['bakecraft/shim/Java8', 'localeForLanguageTag', desc]
+            }
+            if (name == 'getExtension') {
+                return ['bakecraft/shim/Java8', 'localeExtension',
+                        '(Ljava/util/Locale;Ljava/lang/String;)Ljava/lang/String;']
+            }
+            if (name == 'hasExtensions') {
+                return ['bakecraft/shim/Java8', 'localeHasExtensions',
+                        '(Ljava/util/Locale;)Z']
+            }
+            if (name == 'stripExtensions') {
+                return ['bakecraft/shim/Java8', 'localeStripExtensions',
+                        '(Ljava/util/Locale;)Ljava/util/Locale;']
+            }
+        }
         def streamFactories = [
             'java/util/stream/Stream'      : 'bakecraft/shim/stream/RefStreams',
             'java/util/stream/IntStream'   : 'bakecraft/shim/stream/IntStreams',
@@ -575,7 +611,7 @@ class RewriteMethodVisitor extends MethodVisitor {
     @Override
     void visitMethodInsn(int opcode, String owner, String name, String desc,
                          boolean isInterface) {
-        if (className != 'bakecraft/shim/Java8') {
+        if (className != 'bakecraft/shim/Java8' && className != 'bakecraft/shim/Digests') {
             List rw = rewrite(owner, name, desc)
             if (rw != null) {
                 super.visitMethodInsn(Opcodes.INVOKESTATIC, rw[0], rw[1], rw[2], false)
@@ -594,6 +630,7 @@ class RewriteMethodVisitor extends MethodVisitor {
             'java8.lang.'            : 'bakecraft.shim.lang.',
             'java.util.function.'    : 'bakecraft.shim.function.',
             'java.util.stream.'      : 'bakecraft.shim.stream.',
+            'org.apache.http.'       : 'bakecraft.http.',
         ]
         for (e in dotted) {
             if (s.startsWith(e.key)) return e.value + s.substring(e.key.length())
@@ -606,6 +643,7 @@ class RewriteMethodVisitor extends MethodVisitor {
             'java8/lang/'            : 'bakecraft/shim/lang/',
             'java/util/function/'    : 'bakecraft/shim/function/',
             'java/util/stream/'      : 'bakecraft/shim/stream/',
+            'org/apache/http/'       : 'bakecraft/http/',
         ]
         for (e in slash) {
             if (s.startsWith(e.key)) return e.value + s.substring(e.key.length())
@@ -645,6 +683,43 @@ class RewriteVisitor extends ClassVisitor {
     @Override
     MethodVisitor visitMethod(int access, String name, String desc,
                               String signature, String[] exceptions) {
+        // log4j caller-class discovery NPEs on MobiVM: SecurityManager
+        // .getClassContext() returns null there (XR screenshot). Caller
+        // class only picks a LoggerContext/classloader, so answering
+        // with ReflectionUtil itself is safe and unblocks getLogger.
+        boolean patchCaller =
+            (className == 'org/apache/logging/log4j/util/ReflectionUtil' &&
+             name == 'getCallerClass') ||
+            (className == 'org/apache/logging/log4j/util/ReflectionUtil$PrivateSecurityManager' &&
+             name == 'getCallerClass')
+        boolean patchStack =
+            className == 'org/apache/logging/log4j/util/ReflectionUtil' &&
+            name == 'getCurrentStackTrace'
+        if (patchCaller || patchStack) {
+            MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions)
+            if (mv != null) {
+                mv.visitCode()
+                if (patchStack) {
+                    mv.visitTypeInsn(Opcodes.NEW, 'java/util/Stack')
+                    mv.visitInsn(Opcodes.DUP)
+                    mv.visitMethodInsn(Opcodes.INVOKESPECIAL, 'java/util/Stack',
+                        '<init>', '()V', false)
+                    mv.visitInsn(Opcodes.DUP)
+                    mv.visitLdcInsn(org.objectweb.asm.Type.getObjectType(
+                        'org/apache/logging/log4j/util/ReflectionUtil'))
+                    mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, 'java/util/Stack',
+                        'push', '(Ljava/lang/Object;)Ljava/lang/Object;', false)
+                    mv.visitInsn(Opcodes.POP)
+                } else {
+                    mv.visitLdcInsn(org.objectweb.asm.Type.getObjectType(
+                        'org/apache/logging/log4j/util/ReflectionUtil'))
+                }
+                mv.visitInsn(Opcodes.ARETURN)
+                mv.visitMaxs(3, 4)
+                mv.visitEnd()
+            }
+            return null
+        }
         MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions)
         return mv == null ? null : new RewriteMethodVisitor(mv, className)
     }
@@ -789,6 +864,7 @@ task shimJars {
                                     .replace('java8.util.concurrent.', 'bakecraft.shim.concurrent.')
                                     .replace('java8.util.', 'bakecraft.shim.')
                                     .replace('java8.lang.', 'bakecraft.shim.lang.')
+                                    .replace('org.apache.http.', 'bakecraft.http.')
                                 if (fixed != text) bytes = fixed.getBytes('UTF-8')
                             }
                         }

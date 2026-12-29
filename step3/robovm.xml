@@ -26,5 +26,10 @@
     <pattern>org.apache.logging.log4j.core.LoggerContext</pattern>
     <pattern>org.apache.logging.log4j.core.config.DefaultConfiguration</pattern>
     <pattern>org.apache.logging.log4j.core.config.Configurator</pattern>
+    <pattern>javax.naming.**</pattern>
+    <pattern>org.apache.commons.logging.impl.SimpleLog</pattern>
+    <pattern>com.mojang.patchy.BlockingICFB</pattern>
+    <pattern>com.mojang.patchy.BlockingICF</pattern>
+    <pattern>com.mojang.patchy.BlockingDC</pattern>
   </forceLinkClasses>
 </config>

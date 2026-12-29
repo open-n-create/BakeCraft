@@ -109,6 +109,14 @@ public class Main extends UIApplicationDelegateAdapter {
     }
 
     static String runLibs() {
+        // commons-logging discovery picks Jdk14Logger, whose
+        // java.util.logging backend NPEs on MobiVM (XR screenshot).
+        // SimpleLog is self-contained. Set before any LogFactory use.
+        System.setProperty("org.apache.commons.logging.Log",
+            "org.apache.commons.logging.impl.SimpleLog");
+        System.setProperty("org.apache.commons.logging.simplelog.defaultlog", "info");
+        System.setProperty("log4j2.disable.jmx", "true");
+        System.setProperty("log4j.shutdownHookEnabled", "false");
         final StringBuilder sb = new StringBuilder();
         final int n = 100000;
 
@@ -189,7 +197,9 @@ public class Main extends UIApplicationDelegateAdapter {
         }});
         section(sb, "commons-codec", new Section() { public String run() {
             byte[] data = "bakecraft".getBytes(StandardCharsets.UTF_8);
-            return "commons-codec sha256=" + DigestUtils.sha256Hex(data).substring(0, 16)
+            return "commons-codec sha256=" + DigestUtils.sha256Hex(data)
+                 + " sha1=" + DigestUtils.sha1Hex(data).substring(0, 16)
+                 + " md5=" + DigestUtils.md5Hex(data)
                  + " b64=" + Base64.encodeBase64String(data)
                  + " hex=" + Hex.encodeHexString(new byte[] {0x1a, 0x2b}) + "\n";
         }});

@@ -5,6 +5,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Spliterator;
 import java.util.Spliterators;
@@ -208,6 +209,29 @@ public final class Java8 {
     public static void parallelSort(int[] array) { Arrays.sort(array); }
     public static void parallelSort(long[] array) { Arrays.sort(array); }
     public static void parallelSort(double[] array) { Arrays.sort(array); }
+
+    // java.util.Locale script/tag APIs (Java 7+) missing in MobiVM's
+    // runtime; icu4j ULocale init calls getScript() (XR screenshot).
+    public static String localeScript(Locale locale) { return ""; }
+    public static String localeDisplayScript(Locale locale) { return ""; }
+    public static String localeDisplayScript(Locale locale, Locale inLocale) {
+        return "";
+    }
+    public static String localeToLanguageTag(Locale locale) {
+        String lang = locale.getLanguage();
+        String country = locale.getCountry();
+        return country == null || country.length() == 0 ? lang : lang + "-" + country;
+    }
+    public static Locale localeForLanguageTag(String tag) {
+        if (tag == null || tag.length() == 0) return new Locale("");
+        String[] parts = tag.split("[-_]");
+        if (parts.length == 1) return new Locale(parts[0]);
+        if (parts.length == 2) return new Locale(parts[0], parts[1]);
+        return new Locale(parts[0], parts[1], parts[2]);
+    }
+    public static String localeExtension(Locale locale, String key) { return null; }
+    public static boolean localeHasExtensions(Locale locale) { return false; }
+    public static Locale localeStripExtensions(Locale locale) { return locale; }
 
     public static int sum(int a, int b) { return a + b; }
     public static int max(int a, int b) { return a >= b ? a : b; }
