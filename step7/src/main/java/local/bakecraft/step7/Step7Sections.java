@@ -167,8 +167,12 @@ public final class Step7Sections {
         section(p, "step7-textures", new Section() {
             public String run() throws Exception {
                 textures = new TextureManager(resources);
-                AbstractTexture logo = textures.getTexture(new ResourceLocation(
-                        "minecraft", "textures/gui/title/minecraft.png"));
+                ResourceLocation logoLoc = new ResourceLocation(
+                        "minecraft", "textures/gui/title/minecraft.png");
+                net.minecraft.client.renderer.texture.SimpleTexture logo =
+                        new net.minecraft.client.renderer.texture.SimpleTexture(logoLoc);
+                logo.load(resources);
+                textures.register(logoLoc, logo);
                 StringBuilder sb = new StringBuilder();
                 for (int i = 0; i < 6; i++) {
                     // Load directly: TextureManager.getTexture swallows
@@ -219,40 +223,19 @@ public final class Step7Sections {
         });
         section(p, "step7-minecraft-init", new Section() {
             public String run() throws Exception {
-                final GameConfig config = buildConfig();
-                final Throwable[] failure = new Throwable[1];
-                final Minecraft[] made = new Minecraft[1];
-                Thread probe = new Thread(new Runnable() {
-                    public void run() {
-                        try {
-                            // Constructor asserts the render thread
-                            // (RenderTarget at Minecraft.<init>:480);
-                            // claim it for the probe, restored below.
-                            RenderSystem.initRenderThread();
-                            made[0] = new Minecraft(config);
-                        } catch (Throwable t) {
-                            failure[0] = t;
-                        }
-                    }
-                }, "bakecraft-minecraft-init-probe");
-                probe.setDaemon(true);
-                probe.start();
-                probe.join(25000L);
-                RenderSystem.initRenderThread();
-                if (probe.isAlive()) {
-                    StringBuilder sb = new StringBuilder(
-                            "step7 minecraft-init STILL RUNNING after 25s, stack:\n");
-                    StackTraceElement[] stack = probe.getStackTrace();
-                    for (int i = 0; i < Math.min(stack.length, 18); i++) {
-                        sb.append("  at ").append(stack[i]).append('\n');
-                    }
-                    return sb.toString().trim();
-                }
-                if (failure[0] != null) {
+                // Constructor asserts the render thread (RenderTarget
+                // at Minecraft.<init>:480) and initRenderThread is
+                // one-shot, so the probe runs on this (render) thread
+                // exactly like the real client. Wherever it stops is
+                // named by the section trace.
+                p.line("step7 minecraft-init entering Minecraft.<init>...\n");
+                Minecraft mc;
+                try {
+                    mc = new Minecraft(buildConfig());
+                } catch (Throwable t) {
                     return "step7 minecraft-init stopped at:\n"
-                            + VanillaSections.trace(failure[0]).trim();
+                            + VanillaSections.trace(t).trim();
                 }
-                Minecraft mc = made[0];
                 String out = "step7 minecraft-init CONSTRUCTED font=" + (mc.font != null)
                         + " window=" + (mc.getWindow() != null)
                         + " resources=" + (mc.getResourceManager() != null);
