@@ -762,6 +762,12 @@ class RewriteVisitor extends ClassVisitor {
                     'L' + stringMap + ';')
                 mv.visitInsn(Opcodes.ARETURN)
                 mv.visitMaxs(1, 0)
+            } else if (name == '<init>') {
+                mv.visitVarInsn(Opcodes.ALOAD, 0)
+                mv.visitMethodInsn(Opcodes.INVOKESPECIAL, 'java/lang/Object',
+                    '<init>', '()V', false)
+                mv.visitInsn(Opcodes.RETURN)
+                mv.visitMaxs(1, 1)
             } else {
                 // createCachedClass / create*Constructor: only the old
                 // <clinit> called these; answer null.
