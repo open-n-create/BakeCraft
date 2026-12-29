@@ -188,7 +188,7 @@ public final class Step7Sections {
                 resources.registerReloadListener(fontManager.getReloadListener());
                 List<PackResources> packs = new ArrayList<PackResources>();
                 packs.add(vanillaPack);
-                CompletableFuture<Void> done = resources.reload(
+                CompletableFuture<net.minecraft.util.Unit> done = resources.reload(
                         DIRECT, DIRECT, packs,
                         CompletableFuture.completedFuture(
                                 net.minecraft.util.Unit.INSTANCE));
