@@ -1,0 +1,53 @@
+name: BakeCraft Step 5 vanilla AOT
+on:
+  push:
+    paths: ['step5/**', '.github/workflows/step5-mobivm.yml', 'STEP5_NOTES.md']
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '7.6.4' }
+      # Desktop JVM pre-flight: fetch+remap official vanilla, build the
+      # transformed fat jar, run the Step 5 sections on the JVM. This is
+      # evidence the vanilla code runs; it does not prove the XR AOT run.
+      - name: Vanilla sections desktop pre-flight
+        working-directory: step5
+        run: |
+          set -o pipefail
+          gradle --no-daemon runVanillaDesktop 2>&1 | tee desktop.log
+      - name: AOT compile Step 5
+        working-directory: step5
+        run: |
+          set -o pipefail
+          gradle --no-daemon robovmInstall 2>&1 | tee build.log
+      - name: Package unsigned IPA
+        run: |
+          set -e
+          ls step5/build/robovm
+          mkdir -p Payload/BakeCraftStep5.app
+          cp -R step5/build/robovm/. Payload/BakeCraftStep5.app/
+          ls -la Payload/BakeCraftStep5.app
+          file Payload/BakeCraftStep5.app/BakeCraftStep5
+          zip -qry BakeCraftStep5-unsigned.ipa Payload
+          shasum -a 256 BakeCraftStep5-unsigned.ipa | tee sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BakeCraftStep5-unsigned-ipa
+          path: |
+            BakeCraftStep5-unsigned.ipa
+            sha256.txt
+            step5/build.log
+            step5/desktop.log
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: step5-build-log
+          path: |
+            step5/build.log
+            step5/desktop.log

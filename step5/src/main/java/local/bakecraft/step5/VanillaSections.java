@@ -1,0 +1,219 @@
+package local.bakecraft.step5;
+
+import com.mojang.bridge.game.GameVersion;
+
+import net.minecraft.SharedConstants;
+import net.minecraft.core.Registry;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.TextComponent;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.util.Mth;
+import net.minecraft.util.datafix.DataFixers;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.phys.Vec3;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+
+/**
+ * BakeCraft Step 5 sections: real vanilla 1.16.5 classes, remapped from
+ * Mojang's official client jar + official mappings at build time (the jar
+ * is never committed; see build.gradle fetchVanilla/remapVanilla), then
+ * lambda-desugared + Java 8 shim-remapped with the Step 3 pipeline and
+ * AOT-compiled by MobiVM. This is NOT the title screen: no window, no
+ * Blaze3D, no assets. It proves vanilla game code itself links and runs
+ * AOT, up through Bootstrap registry population - the same bootstrap the
+ * real client runs before it ever opens a window.
+ *
+ * Each section is isolated: a failure prints its stack trace and the rest
+ * still run. Pure Java (no RoboVM imports) so the identical sections also
+ * run on a desktop JVM in CI (runVanillaDesktop) as a pre-flight.
+ */
+public final class VanillaSections {
+    public interface Progress { void line(String s); }
+
+    private interface Section { String run() throws Exception; }
+
+    private VanillaSections() {}
+
+    public static String trace(Throwable t) {
+        StringBuilder sb = new StringBuilder();
+        int depth = 0;
+        while (t != null && depth < 4) {
+            if (depth > 0) sb.append("caused by: ");
+            sb.append(t.getClass().getName());
+            if (t.getMessage() != null) sb.append(": ").append(t.getMessage());
+            sb.append('\n');
+            StackTraceElement[] frames = t.getStackTrace();
+            if (frames == null || frames.length == 0) {
+                sb.append("  (no stack frames)\n");
+            } else {
+                int n = Math.min(frames.length, 16);
+                for (int i = 0; i < n; i++) {
+                    sb.append("  at ").append(frames[i].getClassName())
+                      .append('.').append(frames[i].getMethodName())
+                      .append('(').append(frames[i].getFileName())
+                      .append(':').append(frames[i].getLineNumber()).append(")\n");
+                }
+                if (frames.length > n) {
+                    sb.append("  ... ").append(frames.length - n).append(" more\n");
+                }
+            }
+            t = t.getCause();
+            depth++;
+        }
+        return sb.toString();
+    }
+
+    private static void section(Progress out, String name, Section s) {
+        long t0 = System.nanoTime();
+        try {
+            String r = s.run();
+            double ms = (System.nanoTime() - t0) / 1e6;
+            out.line(r + "  [" + name + " " + String.format("%.0f", ms) + "ms]\n");
+        } catch (Throwable t) {
+            out.line("FAIL " + name + "\n" + trace(t));
+        }
+    }
+
+    public static void runAll(final Progress out) {
+        // Same runtime props Step 3 proved on the XR: log4j without JMX /
+        // shutdown hook, commons-logging pinned to SimpleLog, placeholder
+        // TLS provider so SSLContext creation does not die tree-shaken.
+        System.setProperty("org.apache.commons.logging.Log",
+            "org.apache.commons.logging.impl.SimpleLog");
+        System.setProperty("log4j2.disable.jmx", "true");
+        System.setProperty("log4j.shutdownHookEnabled", "false");
+        try {
+            java.security.Security.insertProviderAt(
+                new bakecraft.shim.BakeTlsProvider(), 1);
+        } catch (Throwable ignored) {
+        }
+
+        section(out, "vanilla-version", new Section() { public String run() {
+            GameVersion v = SharedConstants.getCurrentVersion();
+            return "vanilla version id=" + v.getId() + " name=" + v.getName()
+                 + " protocol=" + v.getProtocolVersion()
+                 + " worldVersion=" + v.getWorldVersion()
+                 + " pack=" + v.getPackVersion() + " stable=" + v.isStable()
+                 + " ide=" + SharedConstants.IS_RUNNING_IN_IDE;
+        }});
+
+        section(out, "vanilla-math", new Section() { public String run() {
+            Vec3 a = new Vec3(3, 4, 0);
+            Vec3 b = a.add(0, 0, 12);
+            ResourceLocation id = new ResourceLocation("minecraft:stone");
+            return "vanilla math Mth.sin(1.57)=" + Mth.sin(1.5708f)
+                 + " clamp=" + Mth.clamp(15, 0, 10) + " floor=" + Mth.floor(-1.5)
+                 + " vecLen=" + a.length() + " dist=" + a.distanceTo(b)
+                 + " id=" + id.getNamespace() + ":" + id.getPath()
+                 + " tryParseBad=" + ResourceLocation.tryParse("Not Valid!");
+        }});
+
+        section(out, "vanilla-nbt", new Section() { public String run() throws Exception {
+            CompoundTag tag = new CompoundTag();
+            tag.putString("id", "minecraft:diamond");
+            tag.putInt("Count", 3);
+            ListTag lore = new ListTag();
+            lore.add(StringTag.valueOf("BakeCraft"));
+            lore.add(StringTag.valueOf("Step5"));
+            tag.put("lore", lore);
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            NbtIo.writeCompressed(tag, bos);
+            CompoundTag back = NbtIo.readCompressed(
+                new ByteArrayInputStream(bos.toByteArray()));
+            return "vanilla nbt bytes=" + bos.size()
+                 + " id=" + back.getString("id") + " count=" + back.getInt("Count")
+                 + " lore=" + back.getList("lore", 8).size()
+                 + "/" + back.getList("lore", 8).getString(1);
+        }});
+
+        section(out, "vanilla-chat", new Section() { public String run() {
+            TextComponent text = new TextComponent("BakeCraft Step 5");
+            String json = Component.Serializer.toJson(text);
+            Component back = Component.Serializer.fromJson(json);
+            return "vanilla chat json=" + json + " back=" + back.getString();
+        }});
+
+        // The big one: the real client bootstrap. Registers every block,
+        // item, entity type, sound, effect, enchantment, potion, fluid,
+        // particle, block entity, menu, attribute... exactly as
+        // net.minecraft.client.main.Main does before opening a window.
+        section(out, "vanilla-bootstrap", new Section() { public String run() {
+            Bootstrap.bootStrap();
+            return "vanilla bootstrap done"
+                 + " blocks=" + Registry.BLOCK.keySet().size()
+                 + " items=" + Registry.ITEM.keySet().size()
+                 + " entities=" + Registry.ENTITY_TYPE.keySet().size()
+                 + " sounds=" + Registry.SOUND_EVENT.keySet().size()
+                 + " effects=" + Registry.MOB_EFFECT.keySet().size()
+                 + " enchantments=" + Registry.ENCHANTMENT.keySet().size()
+                 + " potions=" + Registry.POTION.keySet().size()
+                 + " fluids=" + Registry.FLUID.keySet().size()
+                 + " particles=" + Registry.PARTICLE_TYPE.keySet().size()
+                 + " blockEntities=" + Registry.BLOCK_ENTITY_TYPE.keySet().size()
+                 + " menus=" + Registry.MENU.keySet().size()
+                 + " attributes=" + Registry.ATTRIBUTE.keySet().size();
+        }});
+
+        section(out, "vanilla-registry-lookup", new Section() { public String run() {
+            Block stone = Registry.BLOCK.get(new ResourceLocation("minecraft:stone"));
+            return "vanilla lookup stone=" + stone.getDescriptionId()
+                 + " sameAsBlocks.STONE=" + (stone == Blocks.STONE)
+                 + " key=" + Registry.BLOCK.getKey(stone)
+                 + " diamond=" + Registry.ITEM.get(
+                       new ResourceLocation("minecraft:diamond")).getDescriptionId()
+                 + " sameAsItems.DIAMOND=" + (Registry.ITEM.get(
+                       new ResourceLocation("minecraft:diamond")) == Items.DIAMOND)
+                 + " creeper=" + Registry.ENTITY_TYPE.get(
+                       new ResourceLocation("minecraft:creeper")).getDescriptionId()
+                 + " sameAsEntityType.CREEPER=" + (Registry.ENTITY_TYPE.get(
+                       new ResourceLocation("minecraft:creeper")) == EntityType.CREEPER);
+        }});
+
+        section(out, "vanilla-blockstate", new Section() { public String run() {
+            BlockState log = Blocks.OAK_LOG.defaultBlockState();
+            BlockState grass = Blocks.GRASS_BLOCK.defaultBlockState();
+            return "vanilla blockstate oak_log axis="
+                 + log.getValue(BlockStateProperties.AXIS)
+                 + " props=" + log.getProperties().size()
+                 + " grass=" + grass.getBlock().getDescriptionId()
+                 + " air=" + grass.isAir()
+                 + " material=" + grass.getMaterial().getClass().getSimpleName();
+        }});
+
+        section(out, "vanilla-itemstack", new Section() { public String run() {
+            ItemStack stack = new ItemStack(Items.DIAMOND, 3);
+            CompoundTag saved = stack.save(new CompoundTag());
+            ItemStack back = ItemStack.of(saved);
+            return "vanilla itemstack count=" + stack.getCount()
+                 + " hover=" + stack.getHoverName().getString()
+                 + " saved=" + saved
+                 + " roundtrip=" + back.getCount() + "/"
+                 + (back.getItem() == Items.DIAMOND);
+        }});
+
+        section(out, "vanilla-datafixer", new Section() { public String run() {
+            Object fixer = DataFixers.getDataFixer();
+            int worldVersion = SharedConstants.getCurrentVersion().getWorldVersion();
+            return "vanilla datafixer impl=" + fixer.getClass().getName()
+                 + " worldVersion=" + worldVersion;
+        }});
+
+        section(out, "vanilla-bootstrap-validate", new Section() { public String run() {
+            Bootstrap.validate();
+            return "vanilla bootstrap validate ok";
+        }});
+    }
+}

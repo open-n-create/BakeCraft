@@ -1,0 +1,48 @@
+<config>
+  <executableName>BakeCraftStep5</executableName>
+  <mainClass>local.bakecraft.step5.Main</mainClass>
+  <os>ios</os>
+  <arch>arm64</arch>
+  <target>ios</target>
+  <iosInfoPList>Info.plist.xml</iosInfoPList>
+  <resources>
+    <resource>
+      <directory>resources</directory>
+    </resource>
+  </resources>
+  <frameworks>
+    <framework>UIKit</framework>
+    <framework>Foundation</framework>
+    <framework>CoreGraphics</framework>
+    <framework>QuartzCore</framework>
+    <framework>OpenGLES</framework>
+    <framework>GLKit</framework>
+  </frameworks>
+  <libs>
+    <lib>z</lib>
+  </libs>
+  <!-- Same force-links Step 3 proved on the XR: log4j provider discovery,
+       commons-logging factory, ICU service shims, javax.script stubs and
+       the TLS placeholder are all loaded by class name, so tree-shaking
+       would strip them. Vanilla classes are deliberately NOT force-linked
+       as a whole: only what VanillaSections reaches gets AOT-compiled,
+       which is the honest boundary of this step (Blaze3D/title screen
+       code stays out until its LWJGL surface exists). -->
+  <forceLinkClasses>
+    <pattern>org.apache.logging.log4j.core.impl.Log4jContextFactory</pattern>
+    <pattern>org.apache.logging.log4j.core.LoggerContext</pattern>
+    <pattern>org.apache.logging.log4j.core.config.DefaultConfiguration</pattern>
+    <pattern>org.apache.logging.log4j.core.config.Configurator</pattern>
+    <pattern>javax.naming.**</pattern>
+    <pattern>bakecraft.logging.impl.SimpleLog</pattern>
+    <pattern>bakecraft.logging.impl.LogFactoryImpl</pattern>
+    <pattern>com.mojang.patchy.BlockingICFB</pattern>
+    <pattern>com.mojang.patchy.BlockingICF</pattern>
+    <pattern>com.mojang.patchy.BlockingDC</pattern>
+    <pattern>com.ibm.icu.text.NumberFormatServiceShim**</pattern>
+    <pattern>com.ibm.icu.util.CurrencyServiceShim**</pattern>
+    <pattern>com.ibm.icu.text.CollatorServiceShim**</pattern>
+    <pattern>javax.script.**</pattern>
+    <pattern>bakecraft.shim.BakeTlsProvider**</pattern>
+  </forceLinkClasses>
+</config>
