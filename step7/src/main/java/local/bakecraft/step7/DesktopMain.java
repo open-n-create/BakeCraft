@@ -11,9 +11,14 @@ public final class DesktopMain {
     private DesktopMain() {}
 
     public static void main(String[] args) {
-        System.out.println("BakeCraft Step 7 desktop pre-flight (JVM, transformed fat jar)");
+        // Vanilla construction redirects System.out into its
+        // logger (round 8 desktop: every print after CONSTRUCTED
+        // became a bare log4j pattern line, hiding the failure).
+        // Keep the original stream and write verdicts there.
+        final java.io.PrintStream out = System.out;
+        out.println("BakeCraft Step 7 desktop pre-flight (JVM, transformed fat jar)");
         VanillaSections.Progress progress = new VanillaSections.Progress() {
-            public void line(String s) { System.out.print(s); }
+            public void line(String s) { out.print(s); out.flush(); }
         };
         VanillaSections.runAll(progress);
         TitleSections.runAll(progress);
@@ -22,26 +27,26 @@ public final class DesktopMain {
         // CONSTRUCTED screen=TitleScreen with exit 1 and no trace;
         // name the stage instead of guessing.
         try {
-            System.out.println("desktop stage renderPanorama");
-            System.out.flush();
+            out.println("desktop stage renderPanorama");
+            out.flush();
             Step7Sections.renderPanorama(427, 240, 1.0);
-            System.out.println("desktop stage renderTitle");
-            System.out.flush();
+            out.println("desktop stage renderTitle");
+            out.flush();
             TitleSections.renderTitle(427, 240);
-            System.out.println("desktop stage renderText");
-            System.out.flush();
+            out.println("desktop stage renderText");
+            out.flush();
             Step7Sections.renderText(427, 240, 1.0);
-            System.out.println("desktop stage fake title done");
-            System.out.flush();
+            out.println("desktop stage fake title done");
+            out.flush();
         } catch (Throwable t) {
-            System.out.println("FAIL desktop fake title stage");
-            t.printStackTrace(System.out);
-            System.out.flush();
+            out.println("FAIL desktop fake title stage");
+            t.printStackTrace(out);
+            out.flush();
             System.exit(1);
         }
-        System.out.println("title renderTitle desktop drawCalls=" + org.lwjgl.opengl.GL11.drawCallCount());
+        out.println("title renderTitle desktop drawCalls=" + org.lwjgl.opengl.GL11.drawCallCount());
         String diag = org.lwjgl.opengl.GL11.ffDiag();
-        System.out.println("title renderTitle desktop " + diag);
+        out.println("title renderTitle desktop " + diag);
         // Round 6 XR: text drew as white bars because the lightmap
         // texcoord array (240,240) overwrote glyph UVs in the FF shim.
         // Last draw here is renderText, so its uv0 must be normalized.
@@ -53,9 +58,9 @@ public final class DesktopMain {
             double v = Double.parseDouble(parts[1]);
             if (u < 0 || u > 1 || v < 0 || v > 1)
                 throw new IllegalStateException("text uv0 not normalized: " + uv);
-            System.out.println("title renderText uv0 normalized ok " + uv);
+            out.println("title renderText uv0 normalized ok " + uv);
         } catch (RuntimeException e) {
-            System.out.println("FAIL desktop text uv check: " + e);
+            out.println("FAIL desktop text uv check: " + e);
             System.exit(1);
         }
         // Round 8 XR garbled glyphs: NativeImage.upload sub-rect
@@ -78,31 +83,31 @@ public final class DesktopMain {
         org.lwjgl.opengl.GL11.glPixelStorei(
                 org.lwjgl.opengl.GL11.GL_UNPACK_SKIP_ROWS, 0);
         if (subBytes != expect) {
-            System.out.println("FAIL desktop subimage bytes=" + subBytes
+            out.println("FAIL desktop subimage bytes=" + subBytes
                     + " expect=" + expect);
             System.exit(1);
         }
-        System.out.println("title subimage unpack bytes ok " + subBytes);
+        out.println("title subimage unpack bytes ok " + subBytes);
         // Real screen path: render the real TitleScreen, then a
         // synthetic Singleplayer tap through GLFW inject (the UIKit
         // touch path) must open the real SelectWorldScreen.
         try {
             boolean rendered = Step7Sections.renderScreen(1.0);
-            System.out.println("step7 real screen rendered=" + rendered
+            out.println("step7 real screen rendered=" + rendered
                     + " screen=" + Step7Sections.screenName());
             String after = Step7Sections.desktopTapSingleplayer();
-            System.out.println("step7 singleplayer tap -> " + after);
+            out.println("step7 singleplayer tap -> " + after);
             if (!"SelectWorldScreen".equals(after)) {
-                System.out.println("FAIL desktop singleplayer tap screen="
+                out.println("FAIL desktop singleplayer tap screen="
                         + after);
                 System.exit(1);
             }
         } catch (Throwable t) {
-            System.out.println("FAIL desktop real screen path");
-            t.printStackTrace(System.out);
+            out.println("FAIL desktop real screen path");
+            t.printStackTrace(out);
             System.exit(1);
         }
-        System.out.println("BakeCraft Step 7 desktop pre-flight done");
+        out.println("BakeCraft Step 7 desktop pre-flight done");
         // Minecraft.<init> probe / Util executors may leave non-daemon
         // threads behind; the pre-flight verdict is already printed.
         System.exit(0);
