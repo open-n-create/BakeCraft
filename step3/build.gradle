@@ -567,7 +567,7 @@ class RewriteMethodVisitor extends MethodVisitor {
             }
             if (name == 'getExtension') {
                 return ['bakecraft/shim/Java8', 'localeExtension',
-                        '(Ljava/util/Locale;Ljava/lang/String;)Ljava/lang/String;']
+                        '(Ljava/util/Locale;C)Ljava/lang/String;']
             }
             if (name == 'hasExtensions') {
                 return ['bakecraft/shim/Java8', 'localeHasExtensions',

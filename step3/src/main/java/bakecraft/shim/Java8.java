@@ -229,7 +229,7 @@ public final class Java8 {
         if (parts.length == 2) return new Locale(parts[0], parts[1]);
         return new Locale(parts[0], parts[1], parts[2]);
     }
-    public static String localeExtension(Locale locale, String key) { return null; }
+    public static String localeExtension(Locale locale, char key) { return null; }
     public static boolean localeHasExtensions(Locale locale) { return false; }
     public static Locale localeStripExtensions(Locale locale) { return locale; }
 
