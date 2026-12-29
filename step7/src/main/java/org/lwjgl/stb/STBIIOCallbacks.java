@@ -11,7 +11,7 @@ import org.lwjgl.system.MemoryStack;
 public class STBIIOCallbacks {
     STBIReadCallbackI readCallback;
     STBISkipCallbackI skipCallback;
-    STBIEofCallbackI eofCallback;
+    STBIEOFCallbackI eofCallback;
 
     public static STBIIOCallbacks mallocStack(MemoryStack stack) {
         return new STBIIOCallbacks();
@@ -25,7 +25,7 @@ public class STBIIOCallbacks {
         skipCallback = callback;
         return this;
     }
-    public STBIIOCallbacks eof(STBIEofCallbackI callback) {
+    public STBIIOCallbacks eof(STBIEOFCallbackI callback) {
         eofCallback = callback;
         return this;
     }
