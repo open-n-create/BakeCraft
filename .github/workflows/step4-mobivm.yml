@@ -1,0 +1,41 @@
+name: BakeCraft Step 4 LWJGL-shim GLES
+on:
+  push:
+    paths: ['step4/**', '.github/workflows/step4-mobivm.yml']
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '7.6.4' }
+      - name: AOT compile Step 4
+        working-directory: step4
+        run: |
+          set -o pipefail
+          gradle --no-daemon robovmInstall 2>&1 | tee build.log
+      - name: Package unsigned IPA
+        run: |
+          set -e
+          ls step4/build/robovm
+          mkdir -p Payload/BakeCraftStep4.app
+          cp -R step4/build/robovm/. Payload/BakeCraftStep4.app/
+          ls -la Payload/BakeCraftStep4.app
+          file Payload/BakeCraftStep4.app/BakeCraftStep4
+          zip -qry BakeCraftStep4-unsigned.ipa Payload
+          shasum -a 256 BakeCraftStep4-unsigned.ipa | tee sha256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BakeCraftStep4-unsigned-ipa
+          path: |
+            BakeCraftStep4-unsigned.ipa
+            sha256.txt
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: step4-build-log
+          path: step4/build.log
