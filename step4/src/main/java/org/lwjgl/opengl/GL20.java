@@ -51,7 +51,7 @@ public final class GL20 {
     public static void glShaderSource(int shader, CharSequence source) {
         BytePtr str = BytePtr.toBytePtrAsciiZ(source.toString());
         BytePtr.BytePtrPtr arr = Struct.allocate(BytePtr.BytePtrPtr.class, 1);
-        arr.setValue(str.getHandle());
+        VM.setPointer(arr.getHandle(), str.getHandle());
         nglShaderSource(shader, 1, arr.getHandle(), 0L);
     }
 
