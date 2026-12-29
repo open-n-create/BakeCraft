@@ -67,11 +67,21 @@ class ShimRemapper extends Remapper {
         }
         def concurrent = ['CompletableFuture', 'CompletionStage', 'CompletionException',
                           'ForkJoinPool', 'ForkJoinTask', 'RecursiveTask',
-                          'RecursiveAction', 'CountedCompleter', 'ThreadLocalRandom']
+                          'RecursiveAction', 'CountedCompleter', 'ThreadLocalRandom',
+                          'Phaser']
         for (c in concurrent) {
             String p = 'java/util/concurrent/' + c
             if (n == p || n.startsWith(p + '$')) {
                 return 'bakecraft/shim/concurrent/' + n.substring('java/util/concurrent/'.length())
+            }
+        }
+        def atomic = ['LongAdder', 'DoubleAdder', 'LongAccumulator',
+                      'DoubleAccumulator', 'Striped64']
+        for (c in atomic) {
+            String p = 'java/util/concurrent/atomic/' + c
+            if (n == p || n.startsWith(p + '$')) {
+                return 'bakecraft/shim/concurrent/atomic/' +
+                    n.substring('java/util/concurrent/atomic/'.length())
             }
         }
         def util = ['Optional', 'OptionalInt', 'OptionalLong', 'OptionalDouble',
@@ -265,6 +275,8 @@ dependencies {
     libs.each { compileOnly it; shimLibs it }
     // Java 8 API backport; renamed java8.* -> bakecraft.shim.* by shimJars.
     shimLibs 'net.sourceforge.streamsupport:streamsupport:1.7.4'
+    shimLibs 'net.sourceforge.streamsupport:streamsupport-cfuture:1.7.4'
+    shimLibs 'net.sourceforge.streamsupport:streamsupport-atomic:1.7.4'
     runtimeOnly files("$buildDir/shimmed-libs/bakecraft-shimmed.jar").builtBy('shimJars')
 }
 
