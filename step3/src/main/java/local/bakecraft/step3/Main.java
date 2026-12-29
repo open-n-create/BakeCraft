@@ -117,6 +117,17 @@ public class Main extends UIApplicationDelegateAdapter {
         System.setProperty("org.apache.commons.logging.simplelog.defaultlog", "info");
         System.setProperty("log4j2.disable.jmx", "true");
         System.setProperty("log4j.shutdownHookEnabled", "false");
+        // MobiVM's JSSE provider is registered by class name and gets
+        // tree-shaken, so SSLContext.getInstance("TLS") throws and
+        // httpclient builder init dies (XR screenshot). Placeholder
+        // provider: context creation works, real TLS sockets still
+        // fail loudly until iOS SecureTransport is wired up.
+        try {
+            java.security.Security.insertProviderAt(
+                new bakecraft.shim.BakeTlsProvider(), 1);
+        } catch (Throwable ignored) {
+            // tls section below reports the real state either way.
+        }
         final StringBuilder sb = new StringBuilder();
         final int n = 100000;
 
@@ -221,6 +232,15 @@ public class Main extends UIApplicationDelegateAdapter {
             zis.close();
             return "commons-compress zip=" + bos.size() + "B entry=" + read.getName()
                  + " roundtrip=" + roundtrip + "\n";
+        }});
+
+        section(sb, "tls-provider", new Section() { public String run() throws Exception {
+            javax.net.ssl.SSLContext ctx =
+                javax.net.ssl.SSLContext.getInstance("TLS");
+            ctx.init(null, null, null);
+            return "tls context=" + ctx.getProtocol()
+                 + " provider=" + ctx.getProvider().getName()
+                 + " socketFactory=" + (ctx.getSocketFactory() != null) + "\n";
         }});
 
         // ---- httpclient (request building only, no network) -------------

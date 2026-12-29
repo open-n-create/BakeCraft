@@ -419,6 +419,13 @@ class ShimRemapper extends Remapper {
             // org.apache.http.* and it shadows vanilla's 4.3.3 classes
             // (XR: URLEncodedUtils.encPath NoSuchMethod). Rename ours.
             'org/apache/http/'       : 'bakecraft/http/',
+            // Same shadow trap (verified in robovm-rt 2.3.24 jar): the
+            // runtime bundles old Android commons-codec (Hex has no
+            // encodeHexString - XR NoSuchMethod) and commons-logging
+            // (discovery ignored the SimpleLog property, picked
+            // Jdk14Logger, NPE). Rename ours so vanilla's copies win.
+            'org/apache/commons/codec/'   : 'bakecraft/codec/',
+            'org/apache/commons/logging/' : 'bakecraft/logging/',
         ]
         for (e in prefixes) {
             if (n.startsWith(e.key)) return e.value + n.substring(e.key.length())
@@ -640,6 +647,8 @@ class RewriteMethodVisitor extends MethodVisitor {
             'java.util.function.'    : 'bakecraft.shim.function.',
             'java.util.stream.'      : 'bakecraft.shim.stream.',
             'org.apache.http.'       : 'bakecraft.http.',
+            'org.apache.commons.codec.'   : 'bakecraft.codec.',
+            'org.apache.commons.logging.' : 'bakecraft.logging.',
         ]
         for (e in dotted) {
             if (s.startsWith(e.key)) return e.value + s.substring(e.key.length())
@@ -653,6 +662,13 @@ class RewriteMethodVisitor extends MethodVisitor {
             'java/util/function/'    : 'bakecraft/shim/function/',
             'java/util/stream/'      : 'bakecraft/shim/stream/',
             'org/apache/http/'       : 'bakecraft/http/',
+            // Same shadow trap (verified in robovm-rt 2.3.24 jar): the
+            // runtime bundles old Android commons-codec (Hex has no
+            // encodeHexString - XR NoSuchMethod) and commons-logging
+            // (discovery ignored the SimpleLog property, picked
+            // Jdk14Logger, NPE). Rename ours so vanilla's copies win.
+            'org/apache/commons/codec/'   : 'bakecraft/codec/',
+            'org/apache/commons/logging/' : 'bakecraft/logging/',
         ]
         for (e in slash) {
             if (s.startsWith(e.key)) return e.value + s.substring(e.key.length())
@@ -704,6 +720,58 @@ class RewriteVisitor extends ClassVisitor {
         boolean patchStack =
             className == 'org/apache/logging/log4j/util/ReflectionUtil' &&
             name == 'getCurrentStackTrace'
+        // log4j ContextDataFactory builds its StringMap constructors via
+        // MethodHandles.lookup().findConstructor(...). MobiVM's
+        // java.lang.invoke classes are empty stubs (lookup() does not
+        // exist - XR NoSuchMethod in <clinit>, which killed every log
+        // event). Replace the factory with direct SortedArrayStringMap
+        // construction, which is what the default config uses anyway.
+        if (className == 'org/apache/logging/log4j/core/impl/ContextDataFactory') {
+            MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions)
+            if (mv == null) return null
+            String stringMap = 'org/apache/logging/log4j/util/StringMap'
+            String sortedMap = 'org/apache/logging/log4j/util/SortedArrayStringMap'
+            mv.visitCode()
+            if (name == '<clinit>') {
+                mv.visitTypeInsn(Opcodes.NEW, sortedMap)
+                mv.visitInsn(Opcodes.DUP)
+                mv.visitInsn(Opcodes.ICONST_0)
+                mv.visitMethodInsn(Opcodes.INVOKESPECIAL, sortedMap, '<init>', '(I)V', false)
+                mv.visitFieldInsn(Opcodes.PUTSTATIC, className, 'EMPTY_STRING_MAP',
+                    'L' + stringMap + ';')
+                mv.visitFieldInsn(Opcodes.GETSTATIC, className, 'EMPTY_STRING_MAP',
+                    'L' + stringMap + ';')
+                mv.visitMethodInsn(Opcodes.INVOKEINTERFACE, stringMap, 'freeze', '()V', true)
+                mv.visitInsn(Opcodes.RETURN)
+                mv.visitMaxs(3, 0)
+            } else if (name == 'createContextData' && desc == '()Lorg/apache/logging/log4j/util/StringMap;') {
+                mv.visitTypeInsn(Opcodes.NEW, sortedMap)
+                mv.visitInsn(Opcodes.DUP)
+                mv.visitMethodInsn(Opcodes.INVOKESPECIAL, sortedMap, '<init>', '()V', false)
+                mv.visitInsn(Opcodes.ARETURN)
+                mv.visitMaxs(2, 0)
+            } else if (name == 'createContextData' && desc == '(I)Lorg/apache/logging/log4j/util/StringMap;') {
+                mv.visitTypeInsn(Opcodes.NEW, sortedMap)
+                mv.visitInsn(Opcodes.DUP)
+                mv.visitVarInsn(Opcodes.ILOAD, 0)
+                mv.visitMethodInsn(Opcodes.INVOKESPECIAL, sortedMap, '<init>', '(I)V', false)
+                mv.visitInsn(Opcodes.ARETURN)
+                mv.visitMaxs(3, 1)
+            } else if (name == 'emptyFrozenContextData') {
+                mv.visitFieldInsn(Opcodes.GETSTATIC, className, 'EMPTY_STRING_MAP',
+                    'L' + stringMap + ';')
+                mv.visitInsn(Opcodes.ARETURN)
+                mv.visitMaxs(1, 0)
+            } else {
+                // createCachedClass / create*Constructor: only the old
+                // <clinit> called these; answer null.
+                mv.visitInsn(Opcodes.ACONST_NULL)
+                mv.visitInsn(Opcodes.ARETURN)
+                mv.visitMaxs(1, 2)
+            }
+            mv.visitEnd()
+            return null
+        }
         if (patchCaller || patchStack) {
             MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions)
             if (mv != null) {
@@ -858,6 +926,14 @@ task shimJars {
                             bytes = ShimTool.remap(bytes)
                         } else {
                             outName = RewriteMethodVisitor.remapString(name)
+                            if (name.startsWith('META-INF/services/')) {
+                                // Service file names are dotted class
+                                // names; remap the suffix too (e.g.
+                                // commons-logging LogFactory).
+                                outName = 'META-INF/services/' +
+                                    RewriteMethodVisitor.remapString(
+                                        name.substring('META-INF/services/'.length()))
+                            }
                             // Text resources (service files etc.) can name
                             // shim classes in dotted form. Binary resources
                             // (ICU .res data, authlib .der key) must pass
@@ -874,6 +950,8 @@ task shimJars {
                                     .replace('java8.util.', 'bakecraft.shim.')
                                     .replace('java8.lang.', 'bakecraft.shim.lang.')
                                     .replace('org.apache.http.', 'bakecraft.http.')
+                                    .replace('org.apache.commons.codec.', 'bakecraft.codec.')
+                                    .replace('org.apache.commons.logging.', 'bakecraft.logging.')
                                 if (fixed != text) bytes = fixed.getBytes('UTF-8')
                             }
                         }

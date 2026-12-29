@@ -27,9 +27,19 @@
     <pattern>org.apache.logging.log4j.core.config.DefaultConfiguration</pattern>
     <pattern>org.apache.logging.log4j.core.config.Configurator</pattern>
     <pattern>javax.naming.**</pattern>
-    <pattern>org.apache.commons.logging.impl.SimpleLog</pattern>
+    <pattern>bakecraft.logging.impl.SimpleLog</pattern>
     <pattern>com.mojang.patchy.BlockingICFB</pattern>
     <pattern>com.mojang.patchy.BlockingICF</pattern>
     <pattern>com.mojang.patchy.BlockingDC</pattern>
+    <!-- ICU loads its *ServiceShim classes reflectively by name
+         (NumberFormat.getShim - XR RuntimeException); tree-shaking
+         strips them unless force-linked. Currency/Collator same trap. -->
+    <pattern>com.ibm.icu.text.NumberFormatServiceShim**</pattern>
+    <pattern>com.ibm.icu.util.CurrencyServiceShim**</pattern>
+    <pattern>com.ibm.icu.text.CollatorServiceShim**</pattern>
+    <!-- javax.script stubs for log4j ScriptManager; TLS placeholder
+         provider + its SPI (loaded by class name from the provider). -->
+    <pattern>javax.script.**</pattern>
+    <pattern>bakecraft.shim.BakeTlsProvider**</pattern>
   </forceLinkClasses>
 </config>

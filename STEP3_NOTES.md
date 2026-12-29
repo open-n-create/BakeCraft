@@ -68,3 +68,32 @@ prove the XR run: log4j provider discovery, commons-logging discovery,
 ICU data resources and httpclient builder reflection are runtime
 questions only Brandon's phone answers. Expected screen lines are in the
 Step 3 handoff report.
+
+## Round 2 XR fixes (2026-12-29 screenshots)
+
+Step 4 proven on XR (60 FPS, chunk orbiting). Step 3 round 1 left five
+FAIL sections; fixes:
+
+- commons-codec / commons-logging: same runtime-shadow trap as
+  httpclient. robovm-rt 2.3.24 bundles old Android copies (verified in
+  the jar): codec Hex has no encodeHexString, logging discovery
+  ignored the SimpleLog property and picked Jdk14Logger. Both renamed
+  to bakecraft.codec.* / bakecraft.logging.* in the shim remap
+  (classes, string literals, service-file names and contents).
+- TLS: SSLContext.getInstance("TLS") threw because the JSSE provider
+  is registered by class name and tree-shaken. bakecraft.shim
+  .BakeTlsProvider registers a placeholder SSLContext so startup code
+  (httpclient builder) can create one; opening a TLS socket still
+  fails loudly. Real TLS needs iOS SecureTransport later - this is
+  not a TLS implementation.
+- log4j javax.script: runtime has none, but AbstractConfiguration
+  always creates a ScriptManager. Minimal javax.script stubs with no
+  engines installed (getEngineByName -> null, which log4j handles).
+  Scripts in a log4j config will not run.
+- log4j MethodHandles: MobiVM java.lang.invoke classes are empty
+  stubs; ContextDataFactory <clinit> died on MethodHandles.lookup().
+  Bytecode patch replaces the factory with direct
+  SortedArrayStringMap construction.
+- icu NumberFormatServiceShim: loaded reflectively by name, stripped
+  by tree-shaking. Force-linked, plus Currency/Collator shims (same
+  trap, next in line).
