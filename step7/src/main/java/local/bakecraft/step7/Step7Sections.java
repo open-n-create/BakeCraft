@@ -495,6 +495,12 @@ public final class Step7Sections {
         long nowMs = System.currentTimeMillis();
         if (nowMs - lastScreenTickMs >= 50L) {
             lastScreenTickMs = nowMs;
+            // LoadingOverlay only clears (onFinish + setOverlay
+            // null) from its tick once the reload future lands;
+            // MouseHandler ignores screen clicks while it is up.
+            if (minecraft.getOverlay() != null) {
+                minecraft.getOverlay().tick();
+            }
             minecraft.screen.tick();
         }
         int guiW = minecraft.getWindow().getGuiScaledWidth();
@@ -526,8 +532,20 @@ public final class Step7Sections {
      * touches use, then one render so the transition logs.
      * Returns the resulting screen name.
      */
-    public static String desktopTapSingleplayer() {
+    public static String desktopTapSingleplayer() throws Exception {
         if (!minecraftReady()) return "none";
+        // Wait for the initial resource reload / LoadingOverlay
+        // to clear, as XR frames would over the first seconds.
+        for (int i = 0; i < 600 && minecraft.getOverlay() != null; i++) {
+            renderScreen(1.0);
+            Thread.sleep(50L);
+        }
+        if (progress != null) {
+            progress.line("step7 overlay after wait="
+                    + (minecraft.getOverlay() == null ? "none"
+                            : minecraft.getOverlay().getClass()
+                                    .getSimpleName()) + "\n");
+        }
         int guiW = minecraft.getWindow().getGuiScaledWidth();
         int guiH = minecraft.getWindow().getGuiScaledHeight();
         double scale = minecraft.getWindow().getGuiScale();
