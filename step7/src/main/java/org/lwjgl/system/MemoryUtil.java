@@ -59,10 +59,21 @@ public final class MemoryUtil {
         n.limit(size);
         return n;
     }
-    public static void memFree(Buffer buf) { /* GC owns it; registry entry is tiny */ }
+    public static synchronized void memFree(Buffer buf) {
+        // Registry must not retain freed buffers: atlas stitching
+        // allocs/frees thousands of sprite images and OOMed the
+        // desktop reload at 2g heap (round 8).
+        if (buf instanceof ByteBuffer) {
+            Integer id = IDS.remove((ByteBuffer) buf);
+            if (id != null) REGISTRY.remove(id);
+        }
+    }
     public static long nmemAlloc(long size) { return register(memAlloc((int) size)); }
     public static long nmemCalloc(long num, long size) { return register(memAlloc((int) (num * size))); }
-    public static void nmemFree(long address) {}
+    public static synchronized void nmemFree(long address) {
+        ByteBuffer buf = REGISTRY.remove((int) (address >>> 32));
+        if (buf != null) IDS.remove(buf);
+    }
 
     public static long memAddress(ByteBuffer buf) { return register(buf) + buf.position(); }
     public static long memAddress(FloatBuffer buf) {
