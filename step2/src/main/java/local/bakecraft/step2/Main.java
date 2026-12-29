@@ -16,8 +16,10 @@ import com.mojang.brigadier.Command;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
+import com.mojang.datafixers.DSL;
 import com.mojang.datafixers.DataFixerBuilder;
 import com.mojang.datafixers.schemas.Schema;
+import com.mojang.datafixers.types.templates.TypeTemplate;
 
 import java.io.File;
 import java.io.FileWriter;
@@ -30,6 +32,7 @@ import java.util.concurrent.Executor;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -148,12 +151,23 @@ public class Main extends UIApplicationDelegateAdapter {
             // NPEs in the constructor (XR screenshots: registerEntities:123,
             // then registerTypes:119). Vanilla's first schema subclass
             // overrides all three; do the same.
+            // buildTypes() then reduces the recursive-type templates with
+            // Stream.reduce(...).get() (Schema.java:50), so a first schema
+            // with NO recursive type dies on empty Optional (XR screenshot
+            // 12:29). Vanilla's first schema registers recursive ENTITY /
+            // BLOCK_ENTITY types; register one recursive remainder type.
+            final Schema[] schemaHolder = new Schema[1];
             b.addSchema(2586, new BiFunction<Integer, Schema, Schema>() {
                 public Schema apply(Integer versionKey, Schema parent) {
-                    return new Schema(versionKey.intValue(), parent) {
+                    Schema schema = new Schema(versionKey.intValue(), parent) {
                         // DFU 4.0.26: registerTypes(Schema, Map, Map) void
                         @Override public void registerTypes(Schema schema,
                                 Map entities, Map blockEntities) {
+                            schema.registerType(true, new DSL.TypeReference() {
+                                public String typeName() { return "bakecraft_entity"; }
+                            }, new Supplier<TypeTemplate>() {
+                                public TypeTemplate get() { return DSL.remainder(); }
+                            });
                         }
                         @Override public Map registerEntities(Schema schema) {
                             return new HashMap();
@@ -162,13 +176,16 @@ public class Main extends UIApplicationDelegateAdapter {
                             return new HashMap();
                         }
                     };
+                    schemaHolder[0] = schema;
+                    return schema;
                 }
             });
             // Direct executor: no thread pool / ForkJoinPool in the path.
             Object fixer = b.build(new Executor() {
                 public void execute(Runnable r) { r.run(); }
             });
-            return "dfu built=" + (fixer != null) + "\n";
+            return "dfu built=" + (fixer != null)
+                 + " types=" + schemaHolder[0].types() + "\n";
         }});
 
         // Java 8 shim, split so a failure names the exact piece.
