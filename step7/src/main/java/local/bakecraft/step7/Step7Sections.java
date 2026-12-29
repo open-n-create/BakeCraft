@@ -345,7 +345,11 @@ public final class Step7Sections {
                         java.lang.reflect.Field[] fields =
                                 mc.getOverlay().getClass()
                                         .getDeclaredFields();
+                        StringBuilder fieldDump = new StringBuilder();
                         for (java.lang.reflect.Field f : fields) {
+                            fieldDump.append(f.getName()).append(':')
+                                    .append(f.getType().getSimpleName())
+                                    .append(',');
                             if (f.getType().getName()
                                     .contains("CompletableFuture")) {
                                 f.setAccessible(true);
@@ -358,6 +362,9 @@ public final class Step7Sections {
                                     overlayState += "+reload-cancelled";
                                 }
                             }
+                        }
+                        if (overlayState.indexOf("reload-cancelled") < 0) {
+                            overlayState += "+fields=" + fieldDump;
                         }
                     } catch (Throwable ignored) {
                         overlayState += "+cancel-failed";
