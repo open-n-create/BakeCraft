@@ -495,12 +495,6 @@ public final class Step7Sections {
         long nowMs = System.currentTimeMillis();
         if (nowMs - lastScreenTickMs >= 50L) {
             lastScreenTickMs = nowMs;
-            // LoadingOverlay only clears (onFinish + setOverlay
-            // null) from its tick once the reload future lands;
-            // MouseHandler ignores screen clicks while it is up.
-            if (minecraft.getOverlay() != null) {
-                minecraft.getOverlay().tick();
-            }
             minecraft.screen.tick();
         }
         int guiW = minecraft.getWindow().getGuiScaledWidth();
@@ -521,6 +515,13 @@ public final class Step7Sections {
         int mouseY = scale > 0 ? (int) (GLFW.cursorY() / scale) : 0;
         PoseStack pose = new PoseStack();
         minecraft.screen.render(pose, mouseX, mouseY, 1.0f);
+        // LoadingOverlay only clears (onFinish + setOverlay
+        // null) from its render once the reload future lands and
+        // the fade completes; MouseHandler ignores screen clicks
+        // while it is up, so it must render every frame.
+        if (minecraft.getOverlay() != null) {
+            minecraft.getOverlay().render(pose, mouseX, mouseY, 1.0f);
+        }
         RenderSystem.disableBlend();
         return true;
     }
