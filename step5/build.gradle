@@ -837,6 +837,15 @@ class RewriteMethodVisitor extends MethodVisitor {
                         '(Ljava/util/Locale;)Ljava/util/Locale;']
             }
         }
+        // Date.from(Instant): owner is java.util.Date but the
+        // descriptor mentions java.time, so the remap breaks the JDK
+        // method match (desktop pre-flight NoSuchMethodError in
+        // DetectedVersion). Retarget to the shim helper; the
+        // ClassRemapper then rewrites java/time in the descriptor.
+        if (owner == 'java/util/Date' && name == 'from' &&
+                desc == '(Ljava/time/Instant;)Ljava/util/Date;') {
+            return ['bakecraft/shim/time/Instants', 'dateFrom', desc]
+        }
         def streamFactories = [
             'java/util/stream/Stream'      : 'bakecraft/shim/stream/RefStreams',
             'java/util/stream/IntStream'   : 'bakecraft/shim/stream/IntStreams',
