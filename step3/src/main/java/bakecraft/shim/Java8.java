@@ -232,6 +232,10 @@ public final class Java8 {
     public static String localeExtension(Locale locale, char key) { return null; }
     public static boolean localeHasExtensions(Locale locale) { return false; }
     public static Locale localeStripExtensions(Locale locale) { return locale; }
+    public static java.util.Set<String> localeEmptySet(Locale locale) {
+        return java.util.Collections.emptySet();
+    }
+    public static String localeUnicodeType(Locale locale, String key) { return null; }
 
     public static int sum(int a, int b) { return a + b; }
     public static int max(int a, int b) { return a >= b ? a : b; }

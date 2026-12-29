@@ -573,6 +573,15 @@ class RewriteMethodVisitor extends MethodVisitor {
                 return ['bakecraft/shim/Java8', 'localeHasExtensions',
                         '(Ljava/util/Locale;)Z']
             }
+            if (name == 'getUnicodeLocaleAttributes' || name == 'getUnicodeLocaleKeys'
+                    || name == 'getExtensionKeys') {
+                return ['bakecraft/shim/Java8', 'localeEmptySet',
+                        '(Ljava/util/Locale;)Ljava/util/Set;']
+            }
+            if (name == 'getUnicodeLocaleType') {
+                return ['bakecraft/shim/Java8', 'localeUnicodeType',
+                        '(Ljava/util/Locale;Ljava/lang/String;)Ljava/lang/String;']
+            }
             if (name == 'stripExtensions') {
                 return ['bakecraft/shim/Java8', 'localeStripExtensions',
                         '(Ljava/util/Locale;)Ljava/util/Locale;']
