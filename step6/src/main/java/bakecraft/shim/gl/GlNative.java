@@ -131,6 +131,17 @@ public final class GlNative {
     @Bridge(symbol = "glFramebufferRenderbuffer") public static native void glFramebufferRenderbuffer(int target, int att, int rbtarget, int rb);
     @Bridge(symbol = "glDeleteRenderbuffers") public static native void glDeleteRenderbuffers(int n, @Pointer long rbs);
 
+    public static int shaderStatus(int shader) {
+        IntPtr out = new IntPtr(0);
+        glGetShaderiv(shader, 0x8B81, out.getHandle()); // GL_COMPILE_STATUS
+        return out.asIntBuffer(1).get(0);
+    }
+    public static int programStatus(int program) {
+        IntPtr out = new IntPtr(0);
+        glGetProgramiv(program, 0x8B82, out.getHandle()); // GL_LINK_STATUS
+        return out.asIntBuffer(1).get(0);
+    }
+
     // helpers shared by the LWJGL classes
     public static int genOne(int kind) {
         if (!available) return 1000 + kind;

@@ -72,6 +72,7 @@ public class Main extends UIApplicationDelegateAdapter {
     private int shownVersion = -1;
     private volatile boolean sectionsDone;
     private boolean titleDone;
+    private boolean titleDiagLogged;
     private boolean tickSeen, drawSeen;
     private int tickCount, drawCount;
     private String stage = "launch";
@@ -327,9 +328,26 @@ public class Main extends UIApplicationDelegateAdapter {
             // Title path replaces the chunk: vanilla GuiComponent layout.
             GL11.glClearColor(0.1f, 0.1f, 0.1f, 1f);
             GL11.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
+            // Direct state reset, bypassing GlStateManager's cache:
+            // the chunk path above enables depth+cull directly, so
+            // vanilla's cached disableDepthTest() can no-op while the
+            // real GL state is still on. Same for scissor/color mask.
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
+            GL11.glDisable(GL11.GL_CULL_FACE);
+            GL11.glDisable(GL11.GL_SCISSOR_TEST);
+            GL11.glColorMask(true, true, true, true);
             int guiScale = Math.max(1, Math.min(w / 320, h / 240));
             if (guiScale < 1) guiScale = 1;
             TitleSections.renderTitle(w / guiScale, h / guiScale);
+            if (!titleDiagLogged) {
+                titleDiagLogged = true;
+                synchronized (results) {
+                    results.append("title first-frame ").append(GL11.ffDiag())
+                           .append(" glErr=0x").append(Integer.toHexString(GL11.glGetError()))
+                           .append("\n");
+                }
+                resultsVersion++;
+            }
         } else {
             GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, vertexCount);
         }
@@ -435,10 +453,13 @@ public class Main extends UIApplicationDelegateAdapter {
         overlay.setUserInteractionEnabled(false);
         glView.addSubview(overlay);
 
-        // Vanilla section results: scrollable, translucent, top 62% so
-        // the chunk stays visible (and draggable) underneath.
-        resultsView = new UITextView(new CGRect(new CGPoint(0, 150),
-                new CGSize(bounds.getWidth(), bounds.getHeight() * 0.45 - 150)));
+        // Vanilla section results: scrollable, translucent, bottom
+        // strip so the title logo/buttons (top ~40%) stay visible.
+        // Round 2 put this over the top 45%, covering the logo and
+        // buttons even if they had drawn.
+        resultsView = new UITextView(new CGRect(
+                new CGPoint(0, bounds.getHeight() * 0.58),
+                new CGSize(bounds.getWidth(), bounds.getHeight() * 0.42 - 110)));
         resultsView.setText("BakeCraft Step6: real vanilla 1.16.5 AOT\n"
                 + "running sections (bootstrap can take a bit)...\n");
         resultsView.setTextColor(UIColor.green());

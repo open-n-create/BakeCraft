@@ -19,6 +19,7 @@ public final class DesktopMain {
         TitleSections.runAll(progress);
         TitleSections.renderTitle(427, 240);
         System.out.println("title renderTitle desktop drawCalls=" + org.lwjgl.opengl.GL11.drawCallCount());
+        System.out.println("title renderTitle desktop " + org.lwjgl.opengl.GL11.ffDiag());
         System.out.println("BakeCraft Step 6 desktop pre-flight done");
     }
 }

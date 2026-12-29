@@ -294,12 +294,32 @@ public final class GL11 {
     public static void glTexParameterf(int target, int pname, float param) {
         if (GlNative.available) GlNative.glTexParameterf(target, pname, param);
     }
-    private static int glesInternalFormat(int internal) {
-        // Desktop unsized/sized formats -> GLES3 sized where needed.
-        if (internal == GL_RGBA) return 0x8058; // RGBA8
-        if (internal == GL_RGB) return 0x8051;  // RGB8
-        if (internal == GL_ALPHA || internal == GL_LUMINANCE) return 0x8229; // R8
-        return internal;
+    // Desktop GL internal formats that GLES3 rejects, translated to
+    // sized GLES3 equivalents (internal, format, type). Root cause of
+    // the Step 6 round-2 XR FAIL title-fbo
+    // GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT: vanilla RenderTarget
+    // allocates its depth texture with unsized GL_DEPTH_COMPONENT
+    // (6402) + GL_FLOAT, which desktop GL accepts and GLES3 does not
+    // (glTexImage2D GL_INVALID_ENUM, texture gets no storage, FBO
+    // attachment incomplete). Color was already RGBA8 and fine.
+    private static int[] glesTexFormat(int internal, int format, int type) {
+        if (internal == 0x1902) { // GL_DEPTH_COMPONENT unsized
+            int sized = type == GL_UNSIGNED_INT ? 0x81A6   // DEPTH_COMPONENT24
+                      : type == GL_UNSIGNED_SHORT ? 0x81A5 // DEPTH_COMPONENT16
+                      : 0x8CAC;                            // DEPTH_COMPONENT32F
+            return new int[]{sized, 0x1902, type};
+        }
+        if (internal == 0x84F9) // GL_DEPTH_STENCIL unsized
+            return new int[]{0x88F0, 0x84F9, 0x84FA}; // DEPTH24_STENCIL8, UNSIGNED_INT_24_8
+        if (internal == 0x1901) // GL_STENCIL_INDEX unsized
+            return new int[]{0x8D48, 0x1901, type};   // STENCIL_INDEX8
+        if (internal == GL_RGBA) return new int[]{0x8058, format, type}; // RGBA8
+        if (internal == GL_RGB) return new int[]{0x8051, format, type};  // RGB8
+        if (internal == GL_ALPHA || internal == GL_LUMINANCE)
+            return new int[]{0x8229, 0x1903, type}; // R8, format RED (ALPHA/LUMINANCE invalid in GLES3)
+        if (internal == GL_LUMINANCE_ALPHA)
+            return new int[]{0x822B, 0x8227, type}; // RG8, format RG
+        return new int[]{internal, format, type};
     }
     public static void glTexImage2D(int target, int level, int internal, int w, int h,
                                     int border, int format, int type, IntBuffer pixels) {
@@ -311,12 +331,14 @@ public final class GL11 {
             d.get(data);
             ptr = GlNative.intsPtr(data, 0, data.length);
         }
-        GlNative.glTexImage2D(target, level, glesInternalFormat(internal), w, h, 0, format, type, ptr);
+        int[] f = glesTexFormat(internal, format, type);
+        GlNative.glTexImage2D(target, level, f[0], w, h, 0, f[1], f[2], ptr);
     }
     public static void glTexImage2D(int target, int level, int internal, int w, int h,
                                     int border, int format, int type, byte[] pixels) {
         if (!GlNative.available) return;
-        GlNative.glTexImage2D(target, level, glesInternalFormat(internal), w, h, 0, format, type,
+        int[] f = glesTexFormat(internal, format, type);
+        GlNative.glTexImage2D(target, level, f[0], w, h, 0, f[1], f[2],
                 pixels == null ? 0 : GlNative.bytesPtr(pixels));
     }
     public static void glTexSubImage2D(int target, int level, int x, int y, int w, int h,
@@ -404,6 +426,10 @@ public final class GL11 {
 
     private static int ffProgram, ffVbo, ffMvpLoc, ffUseTexLoc, ffAlphaRefLoc, ffTexLoc;
     private static boolean ffReady;
+    private static String ffDiag = "ff: no draw yet";
+    private static String ffError = "";
+    public static String ffDiag() { return ffDiag; }
+    public static String ffError() { return ffError; }
     private static void ensureFixedFunctionProgram() {
         if (ffReady || !GlNative.available) return;
         String vs = "#version 300 es\n"
@@ -426,6 +452,14 @@ public final class GL11 {
         GlNative.glAttachShader(ffProgram, v);
         GlNative.glAttachShader(ffProgram, f);
         GlNative.glLinkProgram(ffProgram);
+        // Round 2 title was invisible with glErr=0 and no evidence why;
+        // never again: record compile/link status for the log.
+        if (GlNative.shaderStatus(v) == 0 || GlNative.shaderStatus(f) == 0
+                || GlNative.programStatus(ffProgram) == 0) {
+            ffError = "ff shader/link failed v=" + GlNative.shaderStatus(v)
+                    + " f=" + GlNative.shaderStatus(f)
+                    + " link=" + GlNative.programStatus(ffProgram);
+        }
         ffMvpLoc = GlNative.glGetUniformLocation(ffProgram, GlNative.asciiZ("uMvp"));
         ffUseTexLoc = GlNative.glGetUniformLocation(ffProgram, GlNative.asciiZ("uUseTex"));
         ffAlphaRefLoc = GlNative.glGetUniformLocation(ffProgram, GlNative.asciiZ("uAlphaRef"));
@@ -473,10 +507,7 @@ public final class GL11 {
             indices = new int[count];
             for (int i = 0; i < count; i++) indices[i] = first + i;
         }
-        if (!GlNative.available) return; // desktop: counted, not rendered
-        ensureFixedFunctionProgram();
         float[] verts = new float[indices.length * 9];
-        float[] tmp = new float[4];
         for (int i = 0; i < indices.length; i++) {
             int idx = indices[i], o = i * 9;
             readVertex(vertexPtr, idx, verts, o, 3, new float[]{0, 0, 0});
@@ -484,6 +515,22 @@ public final class GL11 {
             readVertex(texPtr, idx, verts, o + 7, 2, new float[]{0, 0});
         }
         float[] mvp = multiply(projection.peek(), modelView.peek());
+        if (GlNative.available) ensureFixedFunctionProgram();
+        boolean diagUseTex = texEnabled && texPtr.enabled && boundTexture != 0;
+        if (indices.length > 0) {
+            ffDiag = "ff draw mode=" + mode + " count=" + count
+                    + " useTex=" + diagUseTex + " texEnabled=" + texEnabled
+                    + " texPtr=" + texPtr.enabled + " boundTex=" + boundTexture
+                    + " v0=" + verts[0] + "," + verts[1] + "," + verts[2]
+                    + " c0=" + verts[3] + "," + verts[4] + "," + verts[5] + "," + verts[6]
+                    + " uv0=" + verts[7] + "," + verts[8]
+                    + " mvp00=" + mvp[0] + " mvp11=" + mvp[5]
+                    + " mvp12=" + mvp[12] + " mvp13=" + mvp[13] + " mvp14=" + mvp[14]
+                    + " alphaOn=" + alphaEnabled + " alphaFunc=" + alphaFunc
+                    + " alphaRef=" + alphaRef + " prog=" + ffProgram
+                    + (ffError.length() > 0 ? " " + ffError : "");
+        }
+        if (!GlNative.available) return; // desktop: expanded + counted, not rendered
         int prevProgram = 0;
         GlNative.glUseProgram(ffProgram);
         GlNative.glUniformMatrix4fv(ffMvpLoc, 1, false, GlNative.floatsPtr(mvp, 0, 16));

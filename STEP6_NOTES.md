@@ -97,3 +97,35 @@ failed. Three root causes, all fixed:
 - Build now prints an audit of every java.lang.invoke / java.nio.file
   reference in the fat jar (`audit-ref` lines in the CI log) so the
   next missing piece is findable without screenshot archaeology.
+
+## Round 3 (XR round-2 log, Dec 29)
+
+Round 2 verdict from Brandon's copied log: bootstrap + title
+rendersystem/window/input/assets/bufferbuilder all green, taps=3,
+COPY LOGS works. Two failures: `FAIL title-fbo
+GL_FRAMEBUFFER_INCOMPLETE_ATTACHMENT`, and the title layout itself
+invisible (uniform clear grey 0x1a below the overlay, glErr=0).
+
+- **FBO root cause**: vanilla `RenderTarget.createBuffers` allocates
+  the depth texture with unsized `GL_DEPTH_COMPONENT` (6402) +
+  `GL_FLOAT`. Desktop GL accepts that; GLES3 rejects it
+  (GL_INVALID_ENUM, no storage, incomplete attachment). Color was
+  already RGBA8. `GL11.glesTexFormat` now translates unsized
+  depth/stencil/alpha/luminance internal formats to sized GLES3
+  equivalents (DEPTH_COMPONENT32F/24/16 by type, DEPTH24_STENCIL8,
+  R8/RG8 with RED/RG format). FBO section also destroys in a finally
+  so a throwing constructor cannot leave its FBO bound.
+- **Title invisible**: not yet proven which stage ate the fragments
+  (texture alpha 0 vs culled/clipped/state desync all look identical
+  in a screenshot). Round 3 hardens + instruments instead of
+  guessing: direct depth/cull/scissor/color-mask reset before
+  renderTitle (chunk path enables depth+cull directly, bypassing
+  GlStateManager's cache, so vanilla's cached disables can no-op),
+  `RenderSystem.disableCull()`, an untextured brown `GuiComponent.fill`
+  under the dirt tiles as a visual bisect, FF shader compile/link
+  status recorded, first-frame FF diagnostic (useTex, bound texture,
+  first vertex/color/uv, MVP) appended to the copyable log, assets
+  section logs the background centre pixel, and the results overlay
+  moved to the bottom strip so it no longer covers logo/buttons.
+  Desktop pre-flight now expands FF vertices and prints the same
+  diagnostic, so vertex/MVP values are evidence before the XR run.

@@ -79,9 +79,14 @@ public final class TitleSections {
         return in;
     }
 
+    private static int lastCenterPixel;
     private static int loadTexture(String path, int[] dims) throws Exception {
         NativeImage image = NativeImage.read(resource(path));
         try {
+            // Evidence the PNG decode produced real pixels (round 2
+            // title invisible: texture alpha 0 vs no fragments was
+            // indistinguishable from the screenshot alone).
+            lastCenterPixel = image.getPixelRGBA(image.getWidth() / 2, image.getHeight() / 2);
             int id = TextureUtil.generateTextureId();
             RenderSystem.bindTexture(id);
             TextureUtil.prepareImage(id, image.getWidth(), image.getHeight());
@@ -171,6 +176,7 @@ public final class TitleSections {
                 editionTex = loadTexture("/assets/minecraft/textures/gui/title/edition.png", null);
                 widgetsTex = loadTexture("/assets/minecraft/textures/gui/widgets.png", null);
                 backgroundTex = loadTexture("/assets/minecraft/textures/gui/options_background.png", null);
+                int bgPixel = lastCenterPixel;
                 NativeImage ascii = NativeImage.read(
                         resource("/assets/minecraft/textures/font/ascii.png"));
                 int asciiW = ascii.getWidth(), asciiH = ascii.getHeight();
@@ -183,6 +189,8 @@ public final class TitleSections {
                 splash.close();
                 return "title assets logo=" + logoW + "x" + logoH + " tex=" + logoTex
                         + " widgetsTex=" + widgetsTex + " editionTex=" + editionTex
+                        + " bgTex=" + backgroundTex
+                        + " bgCenterPixel=0x" + Integer.toHexString(bgPixel)
                         + " ascii=" + asciiW + "x" + asciiH + " splashBytes=" + splashBytes;
             }
         });
@@ -204,10 +212,20 @@ public final class TitleSections {
         });
         section(p, "title-fbo", new Section() {
             public String run() {
-                RenderTarget target = new RenderTarget(256, 256, true, false);
-                int status = GlStateManager.glCheckFramebufferStatus(GL11.GL_TEXTURE_2D == 0 ? 0 : 0x8D40);
-                target.destroyBuffers();
-                return "title fbo RenderTarget 256x256 status=0x" + Integer.toHexString(status);
+                RenderTarget target = null;
+                try {
+                    target = new RenderTarget(256, 256, true, false);
+                    int status = GlStateManager.glCheckFramebufferStatus(0x8D40);
+                    return "title fbo RenderTarget 256x256 status=0x" + Integer.toHexString(status)
+                            + " colorTex=" + target.getColorTextureId()
+                            + " depthTex=" + target.getDepthTextureId();
+                } finally {
+                    // Never leave the RenderTarget FBO bound: round 2's
+                    // constructor threw in checkStatus, so destroyBuffers
+                    // never ran and the incomplete FBO stayed bound for
+                    // the rest of that frame.
+                    if (target != null) target.destroyBuffers();
+                }
             }
         });
         section(p, "title-screen-object", new Section() {
@@ -233,11 +251,20 @@ public final class TitleSections {
         RenderSystem.loadIdentity();
         RenderSystem.translatef(0f, 0f, -2000f);
         RenderSystem.disableDepthTest();
+        RenderSystem.disableCull();
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
         RenderSystem.color4f(1f, 1f, 1f, 1f);
 
         PoseStack pose = new PoseStack();
+        // Untextured fill first: if this brown shows but the dirt
+        // tiles do not, the fault is texture upload/alpha; if neither
+        // shows, it is vertex/MVP/state. Round 2 showed neither dirt
+        // nor logo/buttons (uniform clear grey), with no way to tell.
+        GuiComponent.fill(pose, 0, 0, guiW, guiH, 0xFF402E1E);
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.color4f(1f, 1f, 1f, 1f);
         // Background: tiled options_background (dirt) darkened, vanilla-style.
         if (backgroundTex != 0) {
             RenderSystem.enableTexture();
