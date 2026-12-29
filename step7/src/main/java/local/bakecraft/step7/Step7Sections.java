@@ -190,7 +190,8 @@ public final class Step7Sections {
                 packs.add(vanillaPack);
                 CompletableFuture<Void> done = resources.reload(
                         DIRECT, DIRECT, packs,
-                        CompletableFuture.<Void>completedFuture(null));
+                        CompletableFuture.completedFuture(
+                                com.mojang.datafixers.util.Unit.INSTANCE));
                 done.join();
                 font = fontManager.createFont();
                 return "step7 font lineHeight=" + font.lineHeight
