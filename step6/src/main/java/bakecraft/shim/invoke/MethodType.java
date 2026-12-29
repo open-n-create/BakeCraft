@@ -21,6 +21,17 @@ public final class MethodType {
         parameterTypes = p.clone();
     }
 
+    // Explicit overloads: call sites compiled against the JDK carry
+    // descriptors (Class) and (Class,Class), which the varargs form
+    // (Class,[Class) does not match (desktop FAIL title-input).
+    public static MethodType methodType(Class<?> returnType) {
+        return new MethodType(returnType, new Class<?>[0]);
+    }
+
+    public static MethodType methodType(Class<?> returnType, Class<?> p0) {
+        return new MethodType(returnType, new Class<?>[] { p0 });
+    }
+
     public static MethodType methodType(Class<?> returnType,
                                         Class<?>... parameterTypes) {
         return new MethodType(returnType, parameterTypes);
