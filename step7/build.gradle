@@ -893,6 +893,14 @@ class RewriteMethodVisitor extends MethodVisitor {
             return ['bakecraft/shim/Java8', 'toPath',
                     '(Ljava/io/File;)Ljava/nio/file/Path;']
         }
+        // BufferedReader.lines() Java 8 default (SplashManager
+        // reload). Receiver becomes arg; ClassRemapper rewrites
+        // the Stream return type to the shim afterwards.
+        if (owner == 'java/io/BufferedReader' && name == 'lines' &&
+                desc == '()Ljava/util/stream/Stream;') {
+            return ['bakecraft/shim/Java8', 'lines',
+                    '(Ljava/io/BufferedReader;)Ljava/util/stream/Stream;']
+        }
         if (owner == 'java/util/Date' && name == 'from' &&
                 desc == '(Ljava/time/Instant;)Ljava/util/Date;') {
             return ['bakecraft/shim/time/Instants', 'dateFrom', desc]

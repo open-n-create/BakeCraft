@@ -42,6 +42,22 @@ public final class Java8 {
         return java.nio.file.Paths.get(file.getPath());
     }
 
+    // BufferedReader.lines() is a Java 8 default; SplashManager
+    // .prepare streams splashes.txt through it during the initial
+    // resource reload, and the reload future died with
+    // NoSuchMethodError (desktop round 8). Eager read is fine:
+    // callers consume the stream immediately.
+    public static Stream<String> lines(java.io.BufferedReader reader) {
+        java.util.List<String> out = new java.util.ArrayList<String>();
+        try {
+            String line;
+            while ((line = reader.readLine()) != null) out.add(line);
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+        return Stream.of(out.toArray(new String[0]));
+    }
+
     // ThreadLocal.withInitial is Java 8; vanilla Block.<clinit> uses it.
     public static <T> ThreadLocal<T> withInitial(
             final Supplier<? extends T> supplier) {
