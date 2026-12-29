@@ -57,6 +57,10 @@ public class Main extends UIApplicationDelegateAdapter {
     private UILabel overlay;
     private CADisplayLink displayLink;
     private boolean tickSeen, drawSeen;
+    private int tickCount, drawCount;
+    private String stage = "launch";
+    private int errClear, errDraw, errInit;
+    private boolean contextCurrent;
 
     // GL state
     private int program, vbo, texture, vertexCount, blockCount;
@@ -149,6 +153,7 @@ public class Main extends UIApplicationDelegateAdapter {
     }
 
     private void initGL() {
+        stage = "initGL";
         glInfo = GL11.glGetString(GL11.GL_RENDERER) + " | " + GL11.glGetString(GL11.GL_VERSION)
                + " | GLSL " + GL11.glGetString(GL11.GL_SHADING_LANGUAGE_VERSION);
 
@@ -184,12 +189,20 @@ public class Main extends UIApplicationDelegateAdapter {
                 GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, ChunkMesh.noiseTexture());
 
         int err = GL11.glGetError();
-        if (err != 0) throw new RuntimeException("glGetError after init: 0x" + Integer.toHexString(err));
+        errInit = err;
+        if (err != 0) throw new RuntimeException("glGetError after init: 0x" + Integer.toHexString(err)
+                + " prog=" + program + " aPos=" + aPos + " aColor=" + aColor + " aUv=" + aUv
+                + " uMvp=" + uMvp + " uTex=" + uTex + " vbo=" + vbo + " tex=" + texture);
         glReady = true;
         writeResult("init ok\n" + glInfo + "\nverts=" + vertexCount + " blocks=" + blockCount + "\n");
     }
 
     private void render() {
+        stage = "render-start";
+        // GLKView normally makes its context current before the delegate
+        // draw, but in LiveContainer that apparently is not happening (draw
+        // fired, screen stayed black, no error shown). Set it explicitly.
+        contextCurrent = EAGLContext.setCurrentContext(glContext);
         if (!glReady) {
             try { initGL(); } catch (Throwable t) {
                 error = String.valueOf(t);
@@ -209,10 +222,12 @@ public class Main extends UIApplicationDelegateAdapter {
 
         // Minecraft-shaped frame: poll, clear, draw, swap
         GLFW.glfwPollEvents();
+        stage = "clear";
         GL11.glViewport(0, 0, w, h);
         GL11.glClearColor(0.47f, 0.65f, 0.95f, 1f); // sky
         GL11.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
-        if (program == 0) { GLFW.glfwSwapBuffers(1L); return; }
+        errClear = GL11.glGetError();
+        if (program == 0) { stage = "no-program"; updateOverlay(); GLFW.glfwSwapBuffers(1L); return; }
 
         double t = (System.nanoTime() - startNanos) / 1.0e9;
         float autoYaw = dragging ? 0f : (float) (t * 14.0);
@@ -240,11 +255,15 @@ public class Main extends UIApplicationDelegateAdapter {
         GL20.glEnableVertexAttribArray(aUv);
         GL20.glVertexAttribPointer(aUv, 2, GL11.GL_FLOAT, false, stride, 24L);
 
+        stage = "drawArrays";
         GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, vertexCount);
+        errDraw = GL11.glGetError();
+        stage = "presented";
         GLFW.glfwSwapBuffers(1L); // GLKView presents on return from draw
 
         frames++;
         long now = System.nanoTime();
+        if (drawCount <= 2) updateOverlay(); // first frames: don't wait 500ms
         if (now - fpsWindowStart >= 500000000L) {
             fps = frames * 1.0e9 / (now - fpsWindowStart);
             frames = 0;
@@ -256,6 +275,12 @@ public class Main extends UIApplicationDelegateAdapter {
     private void updateOverlay() {
         String text = "BakeCraft Step4 LWJGL-shim GLES no JIT\n"
                 + String.format("FPS %.0f  chunk 16x16  blocks %d  tris %d\n", fps, blockCount, vertexCount / 3)
+                + "ticks=" + tickCount + " draws=" + drawCount + " stage=" + stage
+                + " ctx=" + contextCurrent + "\n"
+                + "glErr init=0x" + Integer.toHexString(errInit)
+                + " clear=0x" + Integer.toHexString(errClear)
+                + " draw=0x" + Integer.toHexString(errDraw)
+                + " prog=" + program + " aPos=" + aPos + " uMvp=" + uMvp + "\n"
                 + glInfo + "\n"
                 + (error != null ? "ERROR: " + error + "\n" : "drag to orbit\n");
         overlay.setText(text);
@@ -299,20 +324,23 @@ public class Main extends UIApplicationDelegateAdapter {
         glDelegate = new GLKViewDelegateAdapter() {
             @Override
             public void draw(GLKView view, CGRect rect) {
+                drawCount++;
                 if (!drawSeen) {
                     drawSeen = true;
                     overlay.setText("BakeCraft Step4 LWJGL-shim GLES no JIT\ndraw callback fired, drawable "
                             + (int) view.getDrawableWidth() + "x" + (int) view.getDrawableHeight() + "\n");
                 }
                 try { render(); } catch (Throwable t) {
-                    if (error == null) { error = String.valueOf(t); writeResult("FAILED render: " + t + "\n"); }
+                    error = String.valueOf(t);
+                    writeResult("FAILED render stage=" + stage + ": " + t + "\n");
+                    updateOverlay();
                 }
             }
         };
         glView.setDelegate(glDelegate);
         vc.getView().addSubview(glView);
 
-        overlay = new UILabel(new CGRect(new CGPoint(8, 36), new CGSize(bounds.getWidth() - 16, 110)));
+        overlay = new UILabel(new CGRect(new CGPoint(8, 36), new CGSize(bounds.getWidth() - 16, 170)));
         overlay.setText("BakeCraft Step4 LWJGL-shim GLES no JIT\nstarting...");
         overlay.setTextColor(UIColor.white());
         overlay.setTextAlignment(NSTextAlignment.Left);
@@ -326,6 +354,7 @@ public class Main extends UIApplicationDelegateAdapter {
 
         displayListener = new CADisplayLink.OnUpdateListener() {
             public void onUpdate(CADisplayLink link) {
+                tickCount++;
                 if (!tickSeen) {
                     tickSeen = true;
                     overlay.setText("BakeCraft Step4 LWJGL-shim GLES no JIT\ndisplay link ticking, presenting...\n");
