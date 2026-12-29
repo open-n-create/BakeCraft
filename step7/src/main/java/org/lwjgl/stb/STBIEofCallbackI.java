@@ -1,5 +1,5 @@
 package org.lwjgl.stb;
-/** BakeCraft shim: stb_image eof callback shape (LWJGL). */
+/** BakeCraft shim: alias kept so the remote tree (no delete push) compiles. */
 public interface STBIEofCallbackI {
     int invoke(long user);
 }
