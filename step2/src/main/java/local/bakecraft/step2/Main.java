@@ -143,9 +143,20 @@ public class Main extends UIApplicationDelegateAdapter {
         section(sb, "dfu", new Section() { public String run() {
             DataFixerBuilder b = new DataFixerBuilder(2586);
             // DFU 4.0.26: addSchema(int, BiFunction<Integer, Schema, Schema>)
+            // Base Schema.registerEntities/registerBlockEntities just delegate
+            // to parent, so a first schema (parent == null) NPEs in the
+            // constructor (XR screenshot: Schema.registerEntities:123).
+            // Vanilla's first schema subclass overrides both; do the same.
             b.addSchema(2586, new BiFunction<Integer, Schema, Schema>() {
                 public Schema apply(Integer versionKey, Schema parent) {
-                    return new Schema(versionKey.intValue(), parent);
+                    return new Schema(versionKey.intValue(), parent) {
+                        @Override public Map registerEntities(Schema schema) {
+                            return new HashMap();
+                        }
+                        @Override public Map registerBlockEntities(Schema schema) {
+                            return new HashMap();
+                        }
+                    };
                 }
             });
             // Direct executor: no thread pool / ForkJoinPool in the path.

@@ -184,6 +184,50 @@ class RewriteMethodVisitor extends MethodVisitor {
                  'floorDiv', 'floorMod'].contains(name)) {
             return ['bakecraft/shim/Java8', name, desc]
         }
+        // Static factory methods on the Stream interfaces: streamsupport is
+        // Java 7 bytecode, so its interfaces cannot carry them; they live in
+        // RefStreams / IntStreams / LongStreams / DoubleStreams instead.
+        // (XR screenshot: NoSuchMethodError bakecraft.shim.stream.Stream.of)
+        def streamFactories = [
+            'java/util/stream/Stream'      : 'bakecraft/shim/stream/RefStreams',
+            'java8/util/stream/Stream'     : 'bakecraft/shim/stream/RefStreams',
+            'java/util/stream/IntStream'   : 'bakecraft/shim/stream/IntStreams',
+            'java8/util/stream/IntStream'  : 'bakecraft/shim/stream/IntStreams',
+            'java/util/stream/LongStream'  : 'bakecraft/shim/stream/LongStreams',
+            'java8/util/stream/LongStream' : 'bakecraft/shim/stream/LongStreams',
+            'java/util/stream/DoubleStream': 'bakecraft/shim/stream/DoubleStreams',
+            'java8/util/stream/DoubleStream': 'bakecraft/shim/stream/DoubleStreams',
+        ]
+        if (streamFactories.containsKey(owner) &&
+                ['of', 'ofNullable', 'empty', 'builder', 'generate',
+                 'iterate', 'concat', 'range', 'rangeClosed'].contains(name)) {
+            return [streamFactories[owner], name, desc]
+        }
+        // Default/static methods on the function interfaces, same reason:
+        // helpers are Predicates / Functions / Consumers / etc.
+        def fnHelpers = [
+            'java/util/function/Predicate'    : 'bakecraft/shim/function/Predicates',
+            'java8/util/function/Predicate'   : 'bakecraft/shim/function/Predicates',
+            'java/util/function/Function'     : 'bakecraft/shim/function/Functions',
+            'java8/util/function/Function'    : 'bakecraft/shim/function/Functions',
+            'java/util/function/Consumer'     : 'bakecraft/shim/function/Consumers',
+            'java8/util/function/Consumer'    : 'bakecraft/shim/function/Consumers',
+            'java/util/function/BiConsumer'   : 'bakecraft/shim/function/BiConsumers',
+            'java8/util/function/BiConsumer'  : 'bakecraft/shim/function/BiConsumers',
+            'java/util/function/BinaryOperator': 'bakecraft/shim/function/BinaryOperators',
+            'java8/util/function/BinaryOperator': 'bakecraft/shim/function/BinaryOperators',
+            'java/util/function/UnaryOperator': 'bakecraft/shim/function/UnaryOperators',
+            'java8/util/function/UnaryOperator': 'bakecraft/shim/function/UnaryOperators',
+        ]
+        if (fnHelpers.containsKey(owner)) {
+            if (['and', 'or', 'negate', 'andThen', 'compose'].contains(name)) {
+                // Instance default method -> static helper taking receiver first.
+                return [fnHelpers[owner], name, '(L' + owner + ';' + desc.substring(1)]
+            }
+            if (['isEqual', 'not', 'identity', 'minBy', 'maxBy'].contains(name)) {
+                return [fnHelpers[owner], name, desc]
+            }
+        }
         return null
     }
 
