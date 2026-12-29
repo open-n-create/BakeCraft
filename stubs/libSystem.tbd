@@ -1,0 +1,8 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-ios ]
+install-name: '/usr/lib/libSystem.B.dylib'
+exports:
+  - targets: [ arm64-ios ]
+    symbols: [ _printf, _snprintf, _fopen, _fclose, _fprintf, _getenv, _clock_gettime, _fputs, _strlen, _memcpy, _memset, dyld_stub_binder, __NSConcreteGlobalBlock ]
+...
