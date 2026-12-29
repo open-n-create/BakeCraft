@@ -72,7 +72,7 @@ public class Main extends UIApplicationDelegateAdapter {
         // DataFixerUpper 4.0.26 (world-save upgrading)
         DataFixerBuilder b = new DataFixerBuilder(2586);
         b.addSchema(2586, Schema::new);
-        Object fixer = b.build(java.util.concurrent.Executors.newSingleThreadExecutor()).fixer();
+        Object fixer = b.build(java.util.concurrent.Executors.newSingleThreadExecutor());
         sb.append("dfu built=").append(fixer != null).append('\n');
         return sb.toString();
     }
