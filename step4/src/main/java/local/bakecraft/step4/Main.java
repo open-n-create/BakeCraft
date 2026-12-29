@@ -49,9 +49,14 @@ import java.io.FileWriter;
  */
 public class Main extends UIApplicationDelegateAdapter {
     private UIWindow window;
+    private UIViewController viewController;
     private ChunkGLView glView;
+    private EAGLContext glContext;
+    private GLKViewDelegateAdapter glDelegate;
+    private CADisplayLink.OnUpdateListener displayListener;
     private UILabel overlay;
     private CADisplayLink displayLink;
+    private boolean tickSeen, drawSeen;
 
     // GL state
     private int program, vbo, texture, vertexCount, blockCount;
@@ -195,7 +200,11 @@ public class Main extends UIApplicationDelegateAdapter {
         }
         int w = (int) glView.getDrawableWidth();
         int h = (int) glView.getDrawableHeight();
-        if (w <= 0 || h <= 0) return;
+        if (w <= 0 || h <= 0) {
+            overlay.setText("BakeCraft Step4 LWJGL-shim GLES no JIT\ndrawable size 0 (" + w + "x" + h + ") glReady=" + glReady
+                    + (error != null ? "\nERROR: " + error : "") + "\n");
+            return;
+        }
         GLFW.attach(w, h);
 
         // Minecraft-shaped frame: poll, clear, draw, swap
@@ -275,23 +284,32 @@ public class Main extends UIApplicationDelegateAdapter {
 
         CGRect bounds = UIScreen.getMainScreen().getBounds();
         window = new UIWindow(bounds);
-        UIViewController vc = new UIViewController();
+        viewController = new UIViewController();
+        UIViewController vc = viewController;
 
-        EAGLContext context = new EAGLContext(EAGLRenderingAPI.OpenGLES3);
-        if (context == null) context = new EAGLContext(EAGLRenderingAPI.OpenGLES2);
-        glView = new ChunkGLView(bounds, context);
+        glContext = new EAGLContext(EAGLRenderingAPI.OpenGLES3);
+        if (glContext == null) glContext = new EAGLContext(EAGLRenderingAPI.OpenGLES2);
+        glView = new ChunkGLView(bounds, glContext);
         glView.owner = this;
         glView.setDrawableDepthFormat(GLKViewDrawableDepthFormat._24);
         glView.setContentScaleFactor(UIScreen.getMainScreen().getScale());
         glView.setMultipleTouchEnabled(false);
-        glView.setDelegate(new GLKViewDelegateAdapter() {
+        // We drive presentation ourselves via CADisplayLink -> display().
+        glView.setEnablesSetNeedsDisplay(false);
+        glDelegate = new GLKViewDelegateAdapter() {
             @Override
             public void draw(GLKView view, CGRect rect) {
+                if (!drawSeen) {
+                    drawSeen = true;
+                    overlay.setText("BakeCraft Step4 LWJGL-shim GLES no JIT\ndraw callback fired, drawable "
+                            + (int) view.getDrawableWidth() + "x" + (int) view.getDrawableHeight() + "\n");
+                }
                 try { render(); } catch (Throwable t) {
                     if (error == null) { error = String.valueOf(t); writeResult("FAILED render: " + t + "\n"); }
                 }
             }
-        });
+        };
+        glView.setDelegate(glDelegate);
         vc.getView().addSubview(glView);
 
         overlay = new UILabel(new CGRect(new CGPoint(8, 36), new CGSize(bounds.getWidth() - 16, 110)));
@@ -306,12 +324,27 @@ public class Main extends UIApplicationDelegateAdapter {
         window.setRootViewController(vc);
         window.makeKeyAndVisible();
 
-        displayLink = new CADisplayLink(new CADisplayLink.OnUpdateListener() {
+        displayListener = new CADisplayLink.OnUpdateListener() {
             public void onUpdate(CADisplayLink link) {
+                if (!tickSeen) {
+                    tickSeen = true;
+                    overlay.setText("BakeCraft Step4 LWJGL-shim GLES no JIT\ndisplay link ticking, presenting...\n");
+                }
                 glView.display();
             }
-        });
-        displayLink.addToRunLoop(NSRunLoop.getCurrent(), NSRunLoopMode.Default.toString());
+        };
+        displayLink = new CADisplayLink(displayListener);
+        // BUG FIX (XR black screen, stuck on "starting..."): the old code passed
+        // NSRunLoopMode.Default.toString(), which is the Java enum name "Default",
+        // NOT the run-loop mode string. The display link was registered in a mode
+        // named "Default" that the main run loop never runs in, so onUpdate never
+        // fired, glView.display() was never called, and GLKView never drew.
+        // The real mode string lives in the enum's NSString value
+        // (kCFRunLoopCommonModes / kCFRunLoopDefaultMode).
+        String mode = String.valueOf(NSRunLoopMode.Common.value());
+        displayLink.addToRunLoop(NSRunLoop.getMain(), mode);
+        overlay.setText("BakeCraft Step4 LWJGL-shim GLES no JIT\nstarting... link added mode=" + mode + "\n");
+        glView.display();
         return true;
     }
 
