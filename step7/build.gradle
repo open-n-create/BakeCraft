@@ -780,6 +780,13 @@ class RewriteMethodVisitor extends MethodVisitor {
         if (owner == 'java/lang/String' && name == 'join') {
             return ['bakecraft/shim/Java8', 'join', desc]
         }
+        // CharSequence.codePoints()/chars() are Java 8 defaults;
+        // BitmapProvider$Builder.fromJson streams the chars string.
+        if ((owner == 'java/lang/String' || owner == 'java/lang/CharSequence') &&
+                (name == 'codePoints' || name == 'chars')) {
+            return ['bakecraft/shim/Java8', name,
+                    '(Ljava/lang/CharSequence;)' + desc.substring(2)]
+        }
         if (owner == 'java/util/Arrays' &&
                 ['stream', 'spliterator', 'setAll', 'parallelSetAll',
                  'parallelSort'].contains(name)) {

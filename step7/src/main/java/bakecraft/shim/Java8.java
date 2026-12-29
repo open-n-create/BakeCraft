@@ -196,6 +196,23 @@ public final class Java8 {
         return sb.toString();
     }
 
+    public static IntStream codePoints(CharSequence s) {
+        int[] out = new int[s.length()];
+        int n = 0;
+        for (int i = 0; i < s.length();) {
+            int cp = Character.codePointAt(s, i);
+            out[n++] = cp;
+            i += Character.charCount(cp);
+        }
+        return IntStream.of(Arrays.copyOf(out, n));
+    }
+
+    public static IntStream chars(CharSequence s) {
+        int[] out = new int[s.length()];
+        for (int i = 0; i < s.length(); i++) out[i] = s.charAt(i);
+        return IntStream.of(out);
+    }
+
     public static <T> Stream<T> stream(T[] array) {
         return StreamSupport.stream(Spliterators.spliterator(array, Spliterator.ORDERED), false);
     }

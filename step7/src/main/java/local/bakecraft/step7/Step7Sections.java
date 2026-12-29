@@ -165,15 +165,21 @@ public final class Step7Sections {
             }
         });
         section(p, "step7-textures", new Section() {
-            public String run() {
+            public String run() throws Exception {
                 textures = new TextureManager(resources);
                 AbstractTexture logo = textures.getTexture(new ResourceLocation(
                         "minecraft", "textures/gui/title/minecraft.png"));
                 StringBuilder sb = new StringBuilder();
                 for (int i = 0; i < 6; i++) {
-                    AbstractTexture face = textures.getTexture(new ResourceLocation(
+                    // Load directly: TextureManager.getTexture swallows
+                    // load failures and returns null, hiding the cause.
+                    ResourceLocation loc = new ResourceLocation(
                             "minecraft",
-                            "textures/gui/title/background/panorama_" + i + ".png"));
+                            "textures/gui/title/background/panorama_" + i + ".png");
+                    net.minecraft.client.renderer.texture.SimpleTexture face =
+                            new net.minecraft.client.renderer.texture.SimpleTexture(loc);
+                    face.load(resources);
+                    textures.register(loc, face);
                     panoramaTex[i] = face.getId();
                     sb.append(panoramaTex[i]).append(',');
                 }
@@ -219,6 +225,10 @@ public final class Step7Sections {
                 Thread probe = new Thread(new Runnable() {
                     public void run() {
                         try {
+                            // Constructor asserts the render thread
+                            // (RenderTarget at Minecraft.<init>:480);
+                            // claim it for the probe, restored below.
+                            RenderSystem.initRenderThread();
                             made[0] = new Minecraft(config);
                         } catch (Throwable t) {
                             failure[0] = t;
@@ -228,6 +238,7 @@ public final class Step7Sections {
                 probe.setDaemon(true);
                 probe.start();
                 probe.join(25000L);
+                RenderSystem.initRenderThread();
                 if (probe.isAlive()) {
                     StringBuilder sb = new StringBuilder(
                             "step7 minecraft-init STILL RUNNING after 25s, stack:\n");
