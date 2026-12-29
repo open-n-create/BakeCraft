@@ -1046,6 +1046,49 @@ class RewriteVisitor extends ClassVisitor {
             mv.visitEnd()
             return null
         }
+        // DebugMemoryUntracker.<clinit> builds its untracker via
+        // MethodHandles.lookup().findStatic(...). RoboVM's
+        // java.lang.invoke classes are empty stubs - lookup() does not
+        // exist (XR Step 6: NoSuchMethodError in title-rendersystem,
+        // cascading out of GlStateManager.<clinit>). The untracker is
+        // LWJGL debug-memory bookkeeping and our DebugAllocator.untrack
+        // is a no-op anyway, so replace every method of the class with
+        // a default return. Same pattern as log4j ContextDataFactory.
+        if (className == 'com/mojang/blaze3d/platform/DebugMemoryUntracker') {
+            MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions)
+            if (mv == null) return null
+            mv.visitCode()
+            if (name == '<init>') {
+                mv.visitVarInsn(Opcodes.ALOAD, 0)
+                mv.visitMethodInsn(Opcodes.INVOKESPECIAL, 'java/lang/Object',
+                    '<init>', '()V', false)
+                mv.visitInsn(Opcodes.RETURN)
+                mv.visitMaxs(1, 1)
+            } else {
+                Type ret = Type.getReturnType(desc)
+                if (ret.sort == Type.VOID) {
+                    mv.visitInsn(Opcodes.RETURN)
+                } else if (ret.sort == Type.OBJECT || ret.sort == Type.ARRAY) {
+                    mv.visitInsn(Opcodes.ACONST_NULL)
+                    mv.visitInsn(Opcodes.ARETURN)
+                } else if (ret.sort == Type.LONG) {
+                    mv.visitInsn(Opcodes.LCONST_0)
+                    mv.visitInsn(Opcodes.LRETURN)
+                } else if (ret.sort == Type.FLOAT) {
+                    mv.visitInsn(Opcodes.FCONST_0)
+                    mv.visitInsn(Opcodes.FRETURN)
+                } else if (ret.sort == Type.DOUBLE) {
+                    mv.visitInsn(Opcodes.DCONST_0)
+                    mv.visitInsn(Opcodes.DRETURN)
+                } else {
+                    mv.visitInsn(Opcodes.ICONST_0)
+                    mv.visitInsn(Opcodes.IRETURN)
+                }
+                mv.visitMaxs(2, 4)
+            }
+            mv.visitEnd()
+            return null
+        }
         if (patchCaller || patchStack) {
             MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions)
             if (mv != null) {
@@ -1073,6 +1116,49 @@ class RewriteVisitor extends ClassVisitor {
         }
         MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions)
         return mv == null ? null : new RewriteMethodVisitor(mv, className)
+    }
+}
+
+// Audit: every java.lang.invoke / java.nio.file reference in the fat
+// jar, printed in the CI log. RoboVM has neither package (invoke is
+// empty stubs, nio.file absent - both bit Step 6 on the XR), so this
+// list is the checklist our shims/patches must cover. Example class
+// shown per reference so the next failure is findable from the log.
+class RefAudit extends ClassVisitor {
+    static Map<String, String> refs = [:]
+    private String className
+    RefAudit() { super(Opcodes.ASM9) }
+    @Override
+    void visit(int version, int access, String name, String signature,
+               String superName, String[] interfaces) {
+        className = name
+    }
+    private void note(String owner, String name, String desc) {
+        if (owner != null && (owner.startsWith('java/lang/invoke/') ||
+                owner.startsWith('java/nio/file/'))) {
+            String key = owner + '.' + name + desc
+            if (!refs.containsKey(key)) refs[key] = className
+        }
+    }
+    @Override
+    MethodVisitor visitMethod(int access, String name, String desc,
+                              String signature, String[] exceptions) {
+        return new MethodVisitor(Opcodes.ASM9) {
+            @Override
+            void visitMethodInsn(int opcode, String owner, String mName,
+                                 String mDesc, boolean isInterface) {
+                note(owner, mName, mDesc)
+            }
+            @Override
+            void visitFieldInsn(int opcode, String owner, String fName,
+                                String fDesc) {
+                note(owner, fName, ':' + fDesc)
+            }
+            @Override
+            void visitTypeInsn(int opcode, String type) {
+                note(type, '<type>', '')
+            }
+        }
     }
 }
 
@@ -1507,12 +1593,19 @@ task shimJars {
                         LambdaDesugar.recordHierarchy(bytes)
                         LambdaDesugar.collect(bytes,
                             widenMethods, widenFields, widenClasses)
+                        new ClassReader(bytes).accept(new RefAudit(),
+                            ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES)
                     }
                 }
             } finally { zf.close() }
         }
         println "shimJars sweep1: ${widenMethods.size()} lambda impl methods, " +
                 "${widenFields.size()} fields, ${widenClasses.size()} classes to widen"
+        println "shimJars audit: ${RefAudit.refs.size()} java.lang.invoke / " +
+                "java.nio.file references in fat jar:"
+        RefAudit.refs.keySet().sort().each { key ->
+            println "  audit-ref ${key}  e.g. ${RefAudit.refs[key]}"
+        }
 
         // Sweep 2: desugar + shim-remap into one fat jar.
         LambdaDesugar.totalDesugared = 0

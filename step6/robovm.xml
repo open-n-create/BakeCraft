@@ -51,5 +51,9 @@
     <pattern>org.lwjgl.**</pattern>
     <pattern>bakecraft.shim.gl.**</pattern>
     <pattern>bakecraft.shim.PngDecoder**</pattern>
+    <!-- BakeCraft java.nio.file (RoboVM has none): enum constants and
+         Path impl are reached directly, force-link the package so
+         reflective/name-based reaches survive tree-shaking too. -->
+    <pattern>java.nio.file.**</pattern>
   </forceLinkClasses>
 </config>

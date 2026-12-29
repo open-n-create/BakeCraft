@@ -26,6 +26,11 @@ import org.robovm.apple.uikit.UIEvent;
 import org.robovm.apple.uikit.UIFont;
 import org.robovm.apple.uikit.UILabel;
 import org.robovm.apple.uikit.UITextView;
+import org.robovm.apple.uikit.UIButton;
+import org.robovm.apple.uikit.UIButtonType;
+import org.robovm.apple.uikit.UIControl;
+import org.robovm.apple.uikit.UIControlState;
+import org.robovm.apple.uikit.UIPasteboard;
 import org.robovm.apple.uikit.UIScreen;
 import org.robovm.apple.uikit.UITouch;
 import org.robovm.apple.uikit.UIViewController;
@@ -61,6 +66,7 @@ public class Main extends UIApplicationDelegateAdapter {
     private EAGLContext glContext;
     private GLKViewDelegateAdapter glDelegate;
     private UILabel overlay;
+    private UIButton copyButton;
     private UITextView resultsView;
     private final StringBuilder results = new StringBuilder();
     private volatile int resultsVersion;
@@ -148,13 +154,19 @@ public class Main extends UIApplicationDelegateAdapter {
         Main owner;
     }
 
+    // GLSL ES 3.00: the context is GLES3 and GL20.glShaderSource
+    // normalizes every shader to "#version 300 es", where the ES 1.00
+    // attribute/varying/texture2D/gl_FragColor spellings are invalid
+    // ("Invalid storage qualifiers 'attribute'" on the XR, Step 6
+    // first run - the chunk program never compiled, FPS 0).
     private static final String VERT =
-        "attribute vec3 aPos;\n" +
-        "attribute vec3 aColor;\n" +
-        "attribute vec2 aUv;\n" +
+        "#version 300 es\n" +
+        "in vec3 aPos;\n" +
+        "in vec3 aColor;\n" +
+        "in vec2 aUv;\n" +
         "uniform mat4 uMvp;\n" +
-        "varying vec3 vColor;\n" +
-        "varying vec2 vUv;\n" +
+        "out vec3 vColor;\n" +
+        "out vec2 vUv;\n" +
         "void main() {\n" +
         "  vColor = aColor;\n" +
         "  vUv = aUv;\n" +
@@ -162,13 +174,15 @@ public class Main extends UIApplicationDelegateAdapter {
         "}\n";
 
     private static final String FRAG =
+        "#version 300 es\n" +
         "precision mediump float;\n" +
-        "varying vec3 vColor;\n" +
-        "varying vec2 vUv;\n" +
+        "in vec3 vColor;\n" +
+        "in vec2 vUv;\n" +
         "uniform sampler2D uTex;\n" +
+        "out vec4 fragColor;\n" +
         "void main() {\n" +
-        "  vec4 tex = texture2D(uTex, vUv);\n" +
-        "  gl_FragColor = vec4(vColor * tex.rgb, 1.0);\n" +
+        "  vec4 tex = texture(uTex, vUv);\n" +
+        "  fragColor = vec4(vColor * tex.rgb, 1.0);\n" +
         "}\n";
 
     void onTouch(double pointX, double pointY, int action) {
@@ -433,6 +447,32 @@ public class Main extends UIApplicationDelegateAdapter {
         resultsView.setFont(UIFont.getFont("Menlo", 9));
         resultsView.setEditable(false);
         glView.addSubview(resultsView);
+
+        // COPY LOGS: screenshot-scrolling the overlay is painful
+        // (Brandon, Step 6 first run). One tap puts the whole log -
+        // overlay header + every section line + error - on the
+        // pasteboard so it can be pasted straight into chat.
+        copyButton = UIButton.create(UIButtonType.Custom);
+        copyButton.setFrame(new CGRect(new CGPoint(bounds.getWidth() - 138,
+                bounds.getHeight() - 96), new CGSize(130, 48)));
+        copyButton.setTitle("COPY LOGS", UIControlState.Normal);
+        copyButton.setTitleColor(UIColor.white(), UIControlState.Normal);
+        copyButton.setBackgroundColor(new UIColor(0, 0, 0, 0.65));
+        copyButton.getTitleLabel().setFont(UIFont.getFont("Menlo-Bold", 15));
+        copyButton.addOnTouchUpInsideListener(new UIControl.OnTouchUpInsideListener() {
+            public void onTouchUpInside(UIControl control, UIEvent event) {
+                String snapshot;
+                synchronized (results) { snapshot = results.toString(); }
+                String log = "BakeCraft Step6 log\n"
+                        + (overlay != null ? overlay.getText() : "")
+                        + "\n" + snapshot
+                        + (error != null ? "\nERROR: " + error + "\n" : "");
+                UIPasteboard.getGeneralPasteboard().setString(log);
+                writeResult(log);
+                copyButton.setTitle("COPIED!", UIControlState.Normal);
+            }
+        });
+        glView.addSubview(copyButton);
 
         // Bootstrap on a background thread: the GL chunk keeps orbiting
         // and each finished section appears as it lands. The update

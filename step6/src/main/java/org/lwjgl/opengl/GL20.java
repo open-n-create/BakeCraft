@@ -10,17 +10,56 @@ public final class GL20 {
     public static final int GL_LINK_STATUS = 0x8B82;
     public static final int GL_INFO_LOG_LENGTH = 0x8B84;
     private static int fakeId = 2000;
+    private static final java.util.Map<Integer, Integer> SHADER_TYPES =
+            new java.util.HashMap<Integer, Integer>();
     public static int glCreateShader(int type) {
-        return GlNative.available ? GlNative.glCreateShader(type) : fakeId++;
+        int id = GlNative.available ? GlNative.glCreateShader(type) : fakeId++;
+        SHADER_TYPES.put(Integer.valueOf(id), Integer.valueOf(type));
+        return id;
     }
+
+    /**
+     * Normalize any shader vanilla (or our own chunk code) hands us to
+     * GLSL ES 3.00. Three dialects show up: desktop GLSL 150 (in/out,
+     * texture()), GLSL ES 1.00 (attribute/varying/texture2D/
+     * gl_FragColor) and ES 3.00 already. The first Step 6 XR run died
+     * here: the chunk shader was ES 1.00, this method prepended
+     * "#version 300 es" and GLES rejected every attribute line
+     * ("Invalid storage qualifiers 'attribute'"), so no program, FPS 0.
+     * Legacy spellings are now translated, not just re-headed.
+     */
+    static String translateShader(String source, int type) {
+        String src = source;
+        if (src.startsWith("#version 300 es")) return src;
+        src = src.replaceFirst("#version[^\n]*\n?", "");
+        boolean fragment = type == GL_FRAGMENT_SHADER;
+        boolean legacy = src.contains("attribute ") || src.contains("varying ")
+                || src.contains("texture2D") || src.contains("gl_FragColor");
+        if (legacy) {
+            if (fragment) {
+                src = src.replaceAll("\\bvarying\\b", "in");
+                src = src.replaceAll("\\btexture2D\\b", "texture");
+                src = src.replaceAll("\\bgl_FragColor\\b", "bakeFragColor");
+                String header = "out vec4 bakeFragColor;\n";
+                if (!src.contains("precision ")) {
+                    header = "precision mediump float;\n" + header;
+                }
+                src = header + src;
+            } else {
+                src = src.replaceAll("\\battribute\\b", "in");
+                src = src.replaceAll("\\bvarying\\b", "out");
+            }
+        } else if (fragment && !src.contains("precision ")) {
+            src = "precision mediump float;\n" + src;
+        }
+        return "#version 300 es\n" + src;
+    }
+
     public static void glShaderSource(int shader, CharSequence source) {
         if (!GlNative.available) return;
-        // Vanilla shaders are GLSL 150 desktop; translate header for GLES3.
-        String src = source.toString();
-        if (!src.startsWith("#version 300")) {
-            src = src.replaceFirst("#version[^\n]*", "#version 300 es");
-            if (!src.startsWith("#version")) src = "#version 300 es\n" + src;
-        }
+        Integer type = SHADER_TYPES.get(Integer.valueOf(shader));
+        String src = translateShader(source.toString(),
+                type != null ? type.intValue() : GL_VERTEX_SHADER);
         GlNative.glShaderSource(shader, 1, GlNative.pointerArray(GlNative.asciiZ(src)), 0L);
     }
     public static void glCompileShader(int shader) {

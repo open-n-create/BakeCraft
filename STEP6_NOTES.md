@@ -69,3 +69,31 @@ end-of-data, so the STB shim reads `[0, position)`.
 Font rendering (ascii atlas + Font), resource manager over the asset
 index (real panorama), options/saves directories, then
 `Minecraft.<init>` itself and a world join. Auth/TLS still placeholder.
+
+## Round 2 (XR first run, Dec 29)
+
+Screenshot verdict: bootstrap green again, chunk FPS 0, title sections
+failed. Three root causes, all fixed:
+
+- **Shader compile**: chunk shader was GLSL ES 1.00
+  (attribute/varying/texture2D/gl_FragColor) and
+  `GL20.glShaderSource` prepended `#version 300 es`, which GLES3
+  rejects ("Invalid storage qualifiers 'attribute'"). Chunk shader is
+  now ES 3.00 and `GL20.translateShader` translates legacy spellings
+  (attribute->in, varying->out/in, texture2D->texture,
+  gl_FragColor->out var) instead of only re-heading.
+- **MethodHandles.lookup**: `DebugMemoryUntracker.<clinit>` uses it;
+  RoboVM's java.lang.invoke is empty stubs. Whole class patched to
+  default returns in the remapper (untrack is a no-op in our LWJGL
+  shim anyway), same pattern as log4j ContextDataFactory.
+- **StandardOpenOption**: RoboVM has no java.nio.file at all.
+  Implemented a real File-backed java.nio.file in-tree: Path/UnixPath,
+  Paths, Files (read/write/copy/move/list/walk/walkFileTree/streams),
+  options enums, FileSystem(s), attributes, DirectoryStream,
+  Watch* interfaces (register/newWatchService throw - not yet).
+  Zip file systems still throw; that is the resource-pack step.
+- **COPY LOGS button** (Brandon's ask): bottom-right, copies overlay
+  header + full section log + error to the pasteboard.
+- Build now prints an audit of every java.lang.invoke / java.nio.file
+  reference in the fat jar (`audit-ref` lines in the CI log) so the
+  next missing piece is findable without screenshot archaeology.
