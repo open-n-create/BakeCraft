@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Executor;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
@@ -141,10 +142,10 @@ public class Main extends UIApplicationDelegateAdapter {
         }});
         section(sb, "dfu", new Section() { public String run() {
             DataFixerBuilder b = new DataFixerBuilder(2586);
-            // DFU 4.0.26: addSchema(int, Function<Integer, Schema>)
-            b.addSchema(2586, new Function<Integer, Schema>() {
-                public Schema apply(Integer versionKey) {
-                    return new Schema(versionKey.intValue(), null);
+            // DFU 4.0.26: addSchema(int, BiFunction<Integer, Schema, Schema>)
+            b.addSchema(2586, new BiFunction<Integer, Schema, Schema>() {
+                public Schema apply(Integer versionKey, Schema parent) {
+                    return new Schema(versionKey.intValue(), parent);
                 }
             });
             // Direct executor: no thread pool / ForkJoinPool in the path.
