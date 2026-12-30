@@ -1717,29 +1717,25 @@ public final class Step7Sections {
         sb.append("screen=").append(screenName())
           .append(" heavyRestore=").append(heavyRestoreState);
         try {
-            Object widgets = null;
+            int buttons = 0;
             for (Class c = minecraft.screen.getClass();
-                    c != null && widgets == null;
-                    c = c.getSuperclass()) {
+                    c != null; c = c.getSuperclass()) {
                 for (java.lang.reflect.Field f
                         : c.getDeclaredFields()) {
+                    if (java.lang.reflect.Modifier.isStatic(
+                            f.getModifiers())) continue;
                     f.setAccessible(true);
                     Object v = f.get(minecraft.screen);
-                    if (v instanceof List
-                            && !((List) v).isEmpty()
-                            && ((List) v).get(0).getClass()
+                    if (v instanceof List) {
+                        for (Object w : (List) v) {
+                            if (w != null && w.getClass()
                                     .getName().contains(
-                                            "Widget")) {
-                        widgets = v;
-                        break;
+                                            "Button")) buttons++;
+                        }
+                    } else if (v != null && v.getClass()
+                            .getName().contains("Button")) {
+                        buttons++;
                     }
-                }
-            }
-            int buttons = 0;
-            if (widgets instanceof List) {
-                for (Object w : (List) widgets) {
-                    if (w.getClass().getName()
-                            .contains("Button")) buttons++;
                 }
             }
             sb.append(" buttons=").append(buttons);
