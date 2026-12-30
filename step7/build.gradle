@@ -1006,19 +1006,16 @@ class RewriteMethodVisitor extends MethodVisitor {
         // NoSuchMethodError PriorityQueue.<init>(Comparator).
         // Rewrite to (11,Comparator), the Java 8 default
         // capacity. Stack at the invokespecial is
-        // [ref, ref, comparator] (NEW + DUP); SWAP/POP drops
-        // the duplicate ref, BIPUSH 11 + SWAP inserts the
-        // capacity under the comparator, leaving
-        // [ref, 11, comparator] for the ctor, which
-        // initializes the one remaining uninit ref.
+        // [ref, ref, comparator] (NEW + DUP, one ref is the
+        // result, the ctor consumes the other); BIPUSH 11 +
+        // SWAP inserts the capacity under the comparator,
+        // leaving [ref, ref, 11, comparator].
         // PriorityBlockingQueue(Comparator) is the same
         // Java 8 addition with the same (11,Comparator) form.
         if (opcode == Opcodes.INVOKESPECIAL && name == '<init>' &&
                 desc == '(Ljava/util/Comparator;)V' &&
                 ['java/util/PriorityQueue',
                  'java/util/concurrent/PriorityBlockingQueue'].contains(owner)) {
-            super.visitInsn(Opcodes.SWAP)
-            super.visitInsn(Opcodes.POP)
             super.visitIntInsn(Opcodes.BIPUSH, 11)
             super.visitInsn(Opcodes.SWAP)
             super.visitMethodInsn(Opcodes.INVOKESPECIAL, owner, name,

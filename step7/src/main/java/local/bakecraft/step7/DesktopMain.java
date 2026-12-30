@@ -258,7 +258,8 @@ public final class DesktopMain {
             // classes do not.
             Object timerQueue = Class.forName(
                 "net.minecraft.world.level.timers.TimerQueue")
-                .getDeclaredConstructor().newInstance();
+                .getDeclaredConstructors()[0]
+                .newInstance(new Object[] { null });
             out.println("desktop timerqueue ok=" + (timerQueue != null));
             if (timerQueue == null)
                 throw new IllegalStateException("timerqueue null");
