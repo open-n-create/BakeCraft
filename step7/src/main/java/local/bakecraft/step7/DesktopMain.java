@@ -99,9 +99,9 @@ public final class DesktopMain {
             Step7Sections.assertRealScreenAssets();
             out.println("step7 real screen assets ok "
                     + Step7Sections.lightReloadDetail());
-            int drawsBefore = org.lwjgl.opengl.GL11.drawCallCount();
+            long drawsBefore = org.lwjgl.opengl.GL11.drawCallCount();
             boolean rendered = Step7Sections.renderScreen(1.0);
-            int draws = org.lwjgl.opengl.GL11.drawCallCount()
+            long draws = org.lwjgl.opengl.GL11.drawCallCount()
                     - drawsBefore;
             String screenDiag = org.lwjgl.opengl.GL11.ffDiag();
             out.println("step7 real screen rendered=" + rendered
