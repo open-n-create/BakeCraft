@@ -1,0 +1,48 @@
+# BakeCraft Step 7 macOS AOT build on Codemagic.
+# Mirrors the `build` job in .github/workflows/step7-mobivm.yml
+# (RoboVM AOT -> unsigned IPA) so Codemagic and GitHub Actions
+# race; whichever lands first wins. Desktop pre-flight stays on
+# GitHub ubuntu (free, queue-free).
+workflows:
+  bakecraft-step7-mac:
+    name: BakeCraft Step 7 vanilla AOT (Codemagic)
+    instance_type: mac_mini_m2
+    max_build_duration: 90
+    environment:
+      java: 17
+      vars:
+        GRADLE_VERSION: "7.6.4"
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+      cancel_previous_builds: true
+    scripts:
+      - name: Install Gradle 7.6.4
+        script: |
+          set -e
+          curl -fsSL -o /tmp/gradle.zip "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip"
+          unzip -q /tmp/gradle.zip -d /tmp
+          echo "PATH=/tmp/gradle-${GRADLE_VERSION}/bin:$PATH" >> $CM_ENV
+          /tmp/gradle-${GRADLE_VERSION}/bin/gradle --version
+      - name: AOT compile Step 7
+        script: |
+          set -o pipefail
+          cd step7
+          gradle --no-daemon robovmInstall 2>&1 | tee build.log
+      - name: Package unsigned IPA
+        script: |
+          set -e
+          ls step7/build/robovm
+          mkdir -p Payload/BakeCraftStep7.app
+          cp -R step7/build/robovm/. Payload/BakeCraftStep7.app/
+          ls -la Payload/BakeCraftStep7.app
+          file Payload/BakeCraftStep7.app/BakeCraftStep7
+          zip -qry BakeCraftStep7-unsigned.ipa Payload
+          shasum -a 256 BakeCraftStep7-unsigned.ipa | tee sha256.txt
+    artifacts:
+      - BakeCraftStep7-unsigned.ipa
+      - sha256.txt
+      - step7/build.log
