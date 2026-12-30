@@ -31,7 +31,7 @@ jobs:
           path: step7/desktop.log
   build:
     needs: desktop
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
