@@ -708,6 +708,7 @@ public final class Step7Sections {
         File assetsDir = new File(gameDir, "assets");
         File resourcePackDir = new File(gameDir, "resourcepacks");
         gameDir.mkdirs();
+        new File(gameDir, "saves").mkdirs();
         assetsDir.mkdirs();
         resourcePackDir.mkdirs();
         User user = new User("Brandon", "00000000-0000-0000-0000-000000000000",
@@ -839,6 +840,32 @@ public final class Step7Sections {
             bakecraft.shim.RenderShards.registerTextureManager(
                     minecraft.getTextureManager());
             screenTextureManagerRegistered = true;
+        }
+        // Round 11: dispatch queued touches HERE, inside the frame
+        // guard, never in the UIKit callback (XR Singleplayer tap
+        // crash). A throwing transition is logged with trace and
+        // the title is restored instead of the app dying.
+        String beforeInput = screenName();
+        if (GLFW.injectQueueSize() > 0 && progress != null) {
+            // Flushed to result.txt by Main's Progress impl BEFORE
+            // dispatch: if this transition native-crashes, the last
+            // line on disk names the stage it died in.
+            progress.line(">> input dispatch screen=" + beforeInput
+                    + " queued=" + GLFW.injectQueueSize() + "\n");
+        }
+        GLFW.drainInjected();
+        Throwable injectFail = GLFW.takeInjectFailure();
+        if (injectFail != null) {
+            if (progress != null) progress.line(
+                    "FAIL screen-transition from=" + beforeInput
+                    + " to=" + screenName() + "\n"
+                    + VanillaSections.trace(injectFail));
+            try { minecraft.setScreen(new TitleScreen()); }
+            catch (Throwable t2) {
+                if (progress != null) progress.line(
+                        "FAIL screen-transition restore-title\n"
+                        + VanillaSections.trace(t2));
+            }
         }
         String now = screenName();
         if (!now.equals(lastScreenName)) {

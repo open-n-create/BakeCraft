@@ -143,6 +143,18 @@ public final class DesktopMain {
                         + after);
                 System.exit(1);
             }
+            // Round 11: XR tap crashed instantly. Render+tick the
+            // destination screen too, not just the transition.
+            long draws2Before = org.lwjgl.opengl.GL11.drawCallCount();
+            boolean rendered2 = Step7Sections.renderScreen(1.0);
+            long draws2 = org.lwjgl.opengl.GL11.drawCallCount()
+                    - draws2Before;
+            out.println("step7 post-tap screen rendered=" + rendered2
+                    + " screen=" + Step7Sections.screenName()
+                    + " drawCalls=" + draws2);
+            if (!rendered2 || draws2 < 3)
+                throw new IllegalStateException(
+                        "post-tap screen drew too little draws=" + draws2);
         } catch (Throwable t) {
             out.println("FAIL desktop real screen path");
             t.printStackTrace(out);

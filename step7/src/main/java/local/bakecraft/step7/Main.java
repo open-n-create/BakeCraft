@@ -190,7 +190,24 @@ public class Main extends UIApplicationDelegateAdapter {
         "  fragColor = vec4(vColor * tex.rgb, 1.0);\n" +
         "}\n";
 
+    private boolean earlyTapLogged;
     void onTouch(double pointX, double pointY, int action) {
+        // Round 11: no screen clicks until async init settles.
+        // Screenshot at crash showed init=light-reload-wait with a
+        // tappable-looking fallback title; dispatching that tap
+        // into a half-initialized client is a crash suspect.
+        if (action != -1 && titleDone && !Step7Sections.initSettled()) {
+            if (!earlyTapLogged) {
+                earlyTapLogged = true;
+                synchronized (results) {
+                    results.append("input tap ignored, init stage=")
+                           .append(Step7Sections.initStage()).append("\n");
+                }
+                resultsVersion++;
+                flushResults();
+            }
+            return;
+        }
         double scale = UIScreen.getMainScreen().getScale();
         double x = pointX * scale, y = pointY * scale;
         if (action == -1) GLFW.injectCursorPos(x, y);
@@ -282,12 +299,14 @@ public class Main extends UIApplicationDelegateAdapter {
                     public void line(String s) {
                         synchronized (results) { results.append(s); }
                         resultsVersion++;
+                        flushResults();
                     }
                 });
                 Step7Sections.runAll(new VanillaSections.Progress() {
                     public void line(String s) {
                         synchronized (results) { results.append(s); }
                         resultsVersion++;
+                        flushResults();
                     }
                 });
                 synchronized (results) { results.append("title sections done - tap the button\n"); }
@@ -474,6 +493,16 @@ public class Main extends UIApplicationDelegateAdapter {
         }
     }
 
+    // Round 11: persistent crash log. Every progress line is
+    // flushed to Documents/result.txt immediately, so an instant
+    // native close during a screen transition still leaves the
+    // last named stage on disk for the next launch / COPY LOGS.
+    void flushResults() {
+        String snapshot;
+        synchronized (results) { snapshot = results.toString(); }
+        writeResult(snapshot);
+    }
+
     private void writeResult(String text) {
         try {
             File docs = new File(System.getProperty("user.home"), "Documents");
@@ -605,6 +634,7 @@ public class Main extends UIApplicationDelegateAdapter {
                         public void line(String s) {
                             synchronized (results) { results.append(s); }
                             resultsVersion++;
+                            flushResults();
                         }
                     });
                 } catch (Throwable t) {

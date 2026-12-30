@@ -165,6 +165,7 @@ public final class TitleSections {
                 int before = taps;
                 GLFW.injectMouseButton(0, GLFW.GLFW_PRESS, 100, 100);
                 GLFW.injectMouseButton(0, GLFW.GLFW_RELEASE, 100, 100);
+                GLFW.drainInjected(); // round 11: queued input
                 return "title input callbacks registered syntheticTap=" + (taps - before)
                         + " cursor=" + (int) lastTapX + "," + (int) lastTapY
                         + " keyDownEsc=" + InputConstants.isKeyDown(handle, GLFW.GLFW_KEY_ESCAPE);

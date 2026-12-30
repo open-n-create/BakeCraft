@@ -80,19 +80,60 @@ public final class GLFW {
     public static boolean isAttached() { return attached; }
 
     // --- input injection from UIKit touches (Main) ---
+    // Round 11: QUEUED, never dispatched synchronously. UIKit touch
+    // callbacks run outside render(); dispatching there meant a
+    // Singleplayer tap ran MouseHandler -> screen.mouseClicked ->
+    // setScreen(SelectWorld) init inside touchesBegan with no guard,
+    // and any throw/native abort killed the app (XR Dec 29 20:53,
+    // title proven, tap crashed). Vanilla GLFW queues events and
+    // the game polls them in its loop; drainInjected() is that poll,
+    // called from renderScreen inside the frame guard.
+    private static final java.util.concurrent.ConcurrentLinkedQueue<double[]>
+            injectQueue = new java.util.concurrent.ConcurrentLinkedQueue<double[]>();
+    private static volatile Throwable injectFailure;
+
     public static void injectCursorPos(double x, double y) {
         cursorX = x; cursorY = y;
-        if (cursorPosCb != null) cursorPosCb.invoke(1L, x, y);
+        injectQueue.add(new double[]{0, x, y, 0, 0});
     }
     public static void injectMouseButton(int button, int action, double x, double y) {
         cursorX = x; cursorY = y;
         if (button >= 0 && button < buttons.length) buttons[button] = action == GLFW_PRESS;
-        if (cursorPosCb != null) cursorPosCb.invoke(1L, x, y);
-        if (mouseButtonCb != null) mouseButtonCb.invoke(1L, button, action, 0);
+        injectQueue.add(new double[]{1, x, y, button, action});
     }
     public static void injectKey(int key, int action) {
         if (key >= 0 && key < keys.length) keys[key] = action != GLFW_RELEASE;
-        if (keyCb != null) keyCb.invoke(1L, key, 0, action, 0);
+        injectQueue.add(new double[]{2, key, action, 0, 0});
+    }
+    /** Dispatch queued input on the render thread. Per-event guard:
+     *  a throwing screen transition is recorded, not fatal. */
+    public static int drainInjected() {
+        int n = 0;
+        double[] e;
+        while ((e = injectQueue.poll()) != null) {
+            n++;
+            try {
+                if (e[0] == 0) {
+                    if (cursorPosCb != null) cursorPosCb.invoke(1L, e[1], e[2]);
+                } else if (e[0] == 1) {
+                    if (cursorPosCb != null) cursorPosCb.invoke(1L, e[1], e[2]);
+                    if (mouseButtonCb != null)
+                        mouseButtonCb.invoke(1L, (int) e[3], (int) e[4], 0);
+                } else if (e[0] == 2) {
+                    if (keyCb != null)
+                        keyCb.invoke(1L, (int) e[1], 0, (int) e[2], 0);
+                }
+            } catch (Throwable t) {
+                if (injectFailure == null) injectFailure = t;
+            }
+        }
+        return n;
+    }
+    public static int injectQueueSize() { return injectQueue.size(); }
+    public static Throwable takeInjectFailure() {
+        Throwable t = injectFailure;
+        injectFailure = null;
+        return t;
     }
     public static double cursorX() { return cursorX; }
     public static double cursorY() { return cursorY; }
