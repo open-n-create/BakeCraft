@@ -80,6 +80,8 @@ public class Main extends UIApplicationDelegateAdapter {
     private final java.util.Set<String> failedStages =
             new java.util.HashSet<String>();
     private boolean tickSeen, drawSeen;
+    private int lastDrawableW, lastDrawableH;
+    private long landscapeWaitStartMs;
     private int tickCount, drawCount;
     private String stage = "launch";
     private int errClear, errDraw, errInit;
@@ -213,8 +215,16 @@ public class Main extends UIApplicationDelegateAdapter {
             }
             return;
         }
-        double scale = UIScreen.getMainScreen().getScale();
-        double x = pointX * scale, y = pointY * scale;
+        // Map view points to drawable pixels via actual bounds:
+        // landscape drawable 1792x828 over 896x414pt bounds.
+        CGRect b = glView.getBounds();
+        double bw = b.getWidth() > 0 ? b.getWidth() : pointX;
+        double bh = b.getHeight() > 0 ? b.getHeight() : pointY;
+        double dw = lastDrawableW > 0 ? lastDrawableW
+                : bw * UIScreen.getMainScreen().getScale();
+        double dh = lastDrawableH > 0 ? lastDrawableH
+                : bh * UIScreen.getMainScreen().getScale();
+        double x = pointX / bw * dw, y = pointY / bh * dh;
         if (action == -1) GLFW.injectCursorPos(x, y);
         else GLFW.injectMouseButton(0, action, x, y);
     }
@@ -295,9 +305,65 @@ public class Main extends UIApplicationDelegateAdapter {
                     + (error != null ? "\nERROR: " + error : "") + "\n");
             return;
         }
+        boolean drawableChanged = w != lastDrawableW || h != lastDrawableH;
+        if (drawableChanged) {
+            lastDrawableW = w; lastDrawableH = h;
+            CGRect vb = glView.getBounds();
+            CGRect wb = window != null ? window.getBounds() : vb;
+            synchronized (results) {
+                results.append("dims drawable=").append(w).append("x").append(h)
+                       .append(" viewBounds=").append((int) vb.getWidth())
+                       .append("x").append((int) vb.getHeight())
+                       .append(" windowBounds=").append((int) wb.getWidth())
+                       .append("x").append((int) wb.getHeight())
+                       .append(" scale=").append(UIScreen.getMainScreen().getScale())
+                       .append("\n");
+            }
+            resultsVersion++;
+            layoutOverlay(vb.getWidth(), vb.getHeight());
+            if (w < h) {
+                // Portrait drawable in a landscape app: the GL view
+                // frame was resized portrait by rotation. Force it
+                // back to landscape screen bounds; drawable follows.
+                CGRect sb = UIScreen.getMainScreen().getBounds();
+                double lw = Math.max(sb.getWidth(), sb.getHeight());
+                double lh = Math.min(sb.getWidth(), sb.getHeight());
+                glView.setFrame(new CGRect(new CGPoint(0, 0),
+                        new CGSize(lw, lh)));
+                synchronized (results) {
+                    results.append("dims portrait drawable, forced glView frame ")
+                           .append((int) lw).append("x").append((int) lh)
+                           .append("\n");
+                }
+                resultsVersion++;
+            }
+        }
         GLFW.attach(w, h);
+        if (drawableChanged && titleDone) {
+            String sync = Step7Sections.syncWindowSize(w, h);
+            synchronized (results) {
+                results.append("dims window sync ").append(sync).append("\n");
+            }
+            resultsVersion++;
+        }
         GL30.captureDefaultFramebuffer();
-        if (sectionsDone && !titleDone) {
+        // Round 25: never create Window/Minecraft portrait. Round 24
+        // screenshot: GUI/panorama only left 828px of 1792 landscape
+        // because Window fb/gui were portrait 828x1792/414x896.
+        boolean landscapeReady = w > h;
+        if (sectionsDone && !titleDone && !landscapeReady) {
+            if (landscapeWaitStartMs == 0)
+                landscapeWaitStartMs = System.currentTimeMillis();
+            if (System.currentTimeMillis() - landscapeWaitStartMs > 8000) {
+                landscapeReady = true; // fallback, log shows portrait dims
+                synchronized (results) {
+                    results.append("dims landscape wait timeout, init anyway ")
+                           .append(w).append("x").append(h).append("\n");
+                }
+                resultsVersion++;
+            }
+        }
+        if (sectionsDone && !titleDone && landscapeReady) {
             titleDone = true;
             try {
                 TitleSections.runAll(new VanillaSections.Progress() {
@@ -441,6 +507,20 @@ public class Main extends UIApplicationDelegateAdapter {
             fpsWindowStart = now;
             updateOverlay();
         }
+    }
+
+    private void layoutOverlay(double bw, double bh) {
+        if (overlay != null)
+            overlay.setFrame(new CGRect(new CGPoint(8, 36),
+                    new CGSize(bw - 16, 120)));
+        if (resultsView != null)
+            resultsView.setFrame(new CGRect(
+                    new CGPoint(0, bh * 0.68),
+                    new CGSize(bw, bh * 0.32 - 60)));
+        if (copyButton != null)
+            copyButton.setFrame(new CGRect(
+                    new CGPoint(bw - 138, bh - 96),
+                    new CGSize(130, 48)));
     }
 
     private void renderStageFailed(String stageName, Throwable th) {

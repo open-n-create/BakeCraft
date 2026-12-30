@@ -124,6 +124,22 @@ public final class Step7Sections {
         return heavyRestoreState;
     }
 
+    /** Round 25: drawable changed (rotation to landscape);
+     *  sync vanilla Window fb/gui + screen layout. */
+    public static String syncWindowSize(int fbW, int fbH) {
+        if (minecraft == null) return "no-minecraft fb=" + fbW + "x" + fbH;
+        try {
+            minecraft.resizeDisplay();
+        } catch (Throwable t) {
+            return "resizeDisplay failed " + t;
+        }
+        com.mojang.blaze3d.platform.Window win = minecraft.getWindow();
+        return "fb=" + win.getWidth() + "x" + win.getHeight()
+                + " gui=" + win.getGuiScaledWidth() + "x"
+                + win.getGuiScaledHeight()
+                + " scale=" + win.getGuiScale();
+    }
+
     public static boolean minecraftReady() {
         return minecraft != null && minecraft.screen != null
                 && (initDone || fallbackReady);
