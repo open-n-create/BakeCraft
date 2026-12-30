@@ -1867,8 +1867,10 @@ public final class Step7Sections {
         int guiW = minecraft.getWindow().getGuiScaledWidth();
         int guiH = minecraft.getWindow().getGuiScaledHeight();
         double scale = minecraft.getWindow().getGuiScale();
-        double mx = scale > 0 ? GLFW.cursorX() / scale : 0;
-        double my = scale > 0 ? GLFW.cursorY() / scale : 0;
+        double[] press = GLFW.peekInjectPress();
+        if (press == null) return false;
+        double mx = scale > 0 ? press[0] / scale : 0;
+        double my = scale > 0 ? press[1] / scale : 0;
         if ("ConfirmScreen".equals(screen)) return mx < guiW / 2;
         if ("CreateWorldScreen".equals(screen)
                 || "SelectWorldScreen".equals(screen)) {
@@ -1915,6 +1917,11 @@ public final class Step7Sections {
                     + (nowMs - worldLoadStartMs)
                     + " memFreeMB=" + memFreeMb() + "\n");
         }
+        // Round 35: heavy-restore apply queue MUST keep pumping
+        // during world load (it only pumped in renderScreen,
+        // which loading bypasses; XR Proceed sat garbled/frozen
+        // with heavyRestore still running).
+        pumpHeavyRestore();
         for (int i = 0; i < 1000 && minecraft.pollTask(); i++) {}
         int guiW = minecraft.getWindow().getGuiScaledWidth();
         int guiH = minecraft.getWindow().getGuiScaledHeight();
@@ -1922,16 +1929,25 @@ public final class Step7Sections {
         GL11.glClear(GL11.GL_COLOR_BUFFER_BIT
                 | GL11.GL_DEPTH_BUFFER_BIT);
         applyGuiOrtho();
-        if (font != null) {
+        // Round 35: CLIENT font, not Step7 font. Step7 font's
+        // glyph atlas lives in Step7's TextureManager, but
+        // RenderShards now resolves binds through the client's
+        // manager (heavy reload replaced its atlas) -> garbled
+        // loading text on XR. minecraft.font is the readable
+        // menu font.
+        Font drawFont = minecraft.font != null
+                ? minecraft.font : font;
+        if (drawFont != null) {
             PoseStack pose = new PoseStack();
             String msg = "Loading world...";
-            font.drawShadow(pose, msg,
-                    (guiW - font.width(msg)) / 2f,
+            drawFont.drawShadow(pose, msg,
+                    (guiW - drawFont.width(msg)) / 2f,
                     guiH / 2f - 10, 0xFFFFFF);
             String sub = screenName() + " "
-                    + ((nowMs - worldLoadStartMs) / 1000) + "s";
-            font.drawShadow(pose, sub,
-                    (guiW - font.width(sub)) / 2f,
+                    + ((nowMs - worldLoadStartMs) / 1000) + "s"
+                    + " heavy=" + heavyRestoreState;
+            drawFont.drawShadow(pose, sub,
+                    (guiW - drawFont.width(sub)) / 2f,
                     guiH / 2f + 4, 0xAAAAAA);
         }
         return true;
@@ -1978,10 +1994,13 @@ public final class Step7Sections {
             worldLoadDone = false;
             worldLoadRunning = true;
             worldLoadStartMs = System.currentTimeMillis();
-            worldLoadWatchdogMs = worldLoadStartMs;
+            worldLoadWatchdogMs = worldLoadStartMs - 5000L; // first waiting line immediate
             if (progress != null) progress.line(
                     "world-load stage=start from=" + beforeInput
-                    + " queued=" + GLFW.injectQueueSize() + "\n");
+                    + " queued=" + GLFW.injectQueueSize()
+                    + " press=" + java.util.Arrays.toString(
+                            GLFW.peekInjectPress())
+                    + " heavy=" + heavyRestoreState + "\n");
             Thread t = new Thread(new Runnable() {
                 public void run() {
                     GLFW.drainInjected();

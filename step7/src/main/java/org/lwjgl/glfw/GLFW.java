@@ -130,6 +130,16 @@ public final class GLFW {
         return n;
     }
     public static int injectQueueSize() { return injectQueue.size(); }
+    /** First queued mouse-press coords {x,y}, or null. Round 35:
+     *  world-start detection must read the QUEUED tap, not the
+     *  live cursor (a later touch/release can move it). */
+    public static double[] peekInjectPress() {
+        for (double[] e : injectQueue) {
+            if (e[0] == 1 && e[4] == GLFW_PRESS)
+                return new double[]{e[1], e[2]};
+        }
+        return null;
+    }
     public static Throwable takeInjectFailure() {
         Throwable t = injectFailure;
         injectFailure = null;
