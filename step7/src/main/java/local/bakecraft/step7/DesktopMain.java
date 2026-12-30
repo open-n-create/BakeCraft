@@ -249,6 +249,18 @@ public final class DesktopMain {
                     || !cse.getMessage().contains("bake"))
                 throw new IllegalStateException(
                         "brigadier exception broken: " + cse);
+            // Round 33: PriorityQueue(Comparator) Java 8 ctor
+            // missing in RoboVM rt; rewritten to
+            // (11,Comparator). Exercise the exact XR path:
+            // PrimaryLevelData -> TimerQueue.<init> builds
+            // that queue. TimerQueue is vanilla bytecode, so
+            // it went through the rewrite; DesktopMain's own
+            // classes do not.
+            Object timerQueue =
+                new net.minecraft.world.level.timers.TimerQueue<>();
+            out.println("desktop timerqueue ok=" + (timerQueue != null));
+            if (timerQueue == null)
+                throw new IllegalStateException("timerqueue null");
             // Round 16: XR has existing saves, tap takes
             // SelectWorld path desktop never exercised.
             Step7Sections.createDesktopTestSave();
