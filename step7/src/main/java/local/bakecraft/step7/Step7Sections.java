@@ -950,7 +950,9 @@ public final class Step7Sections {
                                         .BIOME_REGISTRY);
                         net.minecraft.core.RegistryAccess
                                 .RegistryHolder copy =
-                                access.copy();
+                                new net.minecraft.core
+                                        .RegistryAccess
+                                        .RegistryHolder();
                         probeLog.append(" idHolder=")
                             .append(System.identityHashCode(access))
                             .append(" idBiomeReg=")

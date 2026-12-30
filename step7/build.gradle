@@ -1251,16 +1251,16 @@ class RewriteVisitor extends ClassVisitor {
         boolean holderReturn =
             (className == 'net/minecraft/core/RegistryAccess' &&
              name == 'builtin' &&
-             desc == '()Lnet/minecraft/core/RegistryAccess$RegistryHolder;') ||
-            (className == 'net/minecraft/core/RegistryAccess$RegistryHolder' &&
-             name == 'copy' &&
              desc == '()Lnet/minecraft/core/RegistryAccess$RegistryHolder;')
+        boolean holderCtor =
+            className == 'net/minecraft/core/RegistryAccess$RegistryHolder' &&
+            name == '<init>'
         boolean holderLoad =
             className == 'net/minecraft/core/RegistryAccess' &&
             name == 'load' &&
             desc.startsWith('(Lnet/minecraft/core/RegistryAccess$RegistryHolder;')
-        if (holderReturn || holderLoad) {
-            final boolean isLoad = holderLoad
+        if (holderReturn || holderLoad || holderCtor) {
+            final boolean isLoad = holderLoad || holderCtor
             final MethodVisitor inner = new RewriteMethodVisitor(mv, className)
             return new MethodVisitor(Opcodes.ASM9, inner) {
                 @Override

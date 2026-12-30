@@ -98,8 +98,6 @@ public final class VanillaSections {
             net.minecraft.core.RegistryAccess.RegistryHolder
                     holder) {
         Object[][] pairs = {
-            {"dimension_type", Registry.DIMENSION_TYPE_REGISTRY,
-                net.minecraft.data.BuiltinRegistries.DIMENSION_TYPE},
             {"biome", Registry.BIOME_REGISTRY,
                 net.minecraft.data.BuiltinRegistries.BIOME},
             {"configured_surface_builder",
