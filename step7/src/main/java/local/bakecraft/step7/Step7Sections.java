@@ -851,33 +851,41 @@ public final class Step7Sections {
                 // root=2782 tags=147 worldgen=0 on desktop).
                 // XR codec crash = builtin registry empty/stale.
                 try {
-                    Class dyn = null;
-                    for (String cn : new String[] {
-                            "net.minecraft.core.DynamicRegistries",
-                            "net.minecraft.util.registry.DynamicRegistries",
-                            "net.minecraft.core.RegistryAccess" }) {
-                        try { dyn = Class.forName(cn); break; }
-                        catch (Throwable ignored) {}
-                    }
-                    Object access = dyn.getMethod("builtin")
-                            .invoke(null);
-                    java.lang.reflect.Method reg = access.getClass()
-                            .getMethod("registryOrThrow",
-                                    net.minecraft.resources
-                                            .ResourceKey.class);
-                    Object poolReg = reg.invoke(access,
-                            net.minecraft.core.Registry
-                                    .TEMPLATE_POOL_REGISTRY);
-                    int poolSize = ((java.util.Collection)
-                            poolReg.getClass()
-                                    .getMethod("entrySet")
-                                    .invoke(poolReg)).size();
+                    // Round 15: DIRECT call, not reflection. XR
+                    // round 14: reflective builtin() threw
+                    // InvocationTargetException (cause swallowed)
+                    // while desktop registered 126 pools. RoboVM
+                    // tree-shaking strips classes only reached
+                    // via Class.forName/invoke, so the builtin
+                    // registry graph must be compile-time
+                    // reachable (plus forceLink in robovm.xml).
+                    net.minecraft.core.RegistryAccess access =
+                            net.minecraft.core.DynamicRegistries
+                                    .builtin();
+                    net.minecraft.core.Registry poolReg =
+                            access.registryOrThrow(
+                                    net.minecraft.core.Registry
+                                            .TEMPLATE_POOL_REGISTRY);
+                    int poolSize = poolReg.entrySet().size();
                     datapackPoolCount = poolSize;
                     probeLog.append(" builtinPools=")
                             .append(poolSize);
+                    if (!poolReg.entrySet().isEmpty())
+                        probeLog.append(" poolSample=")
+                                .append(poolReg.entrySet()
+                                        .iterator().next()
+                                        .getKey().location());
                 } catch (Throwable t) {
+                    Throwable cause = t;
+                    while (cause instanceof
+                            java.lang.reflect
+                                    .InvocationTargetException
+                            && cause.getCause() != null)
+                        cause = cause.getCause();
                     probeLog.append(" builtinPools=ERR:")
-                            .append(t);
+                            .append(cause);
+                    plog("FAIL builtin pools\n"
+                            + VanillaSections.trace(cause));
                 }
                 plog("datapack probe " + probeLog
                         + " pools=" + datapackPoolCount
@@ -954,9 +962,12 @@ public final class Step7Sections {
             throw new IllegalStateException(lightReloadDetail);
         // Round 12: XR picked wrong list field (kept=[] removed=1)
         // while desktop kept 5/removed 14. Assert exact counts.
-        if (datapackPoolCount <= 0)
+        // Round 15: desktop builtin pools = 126; XR reflective
+        // call threw and pools=0. Require the full builtin set.
+        if (datapackPoolCount < 100)
             throw new IllegalStateException(
-                    "datapack probe pools=" + datapackPoolCount);
+                    "datapack probe pools=" + datapackPoolCount
+                    + " expect >=100 builtin template pools");
         if (wrappedCount != 5)
             throw new IllegalStateException(
                     "listener wrapped=" + wrappedCount + " expect 5");

@@ -69,5 +69,16 @@
          patched RenderStateShard lambdas in the fat jar. -->
     <pattern>bakecraft.shim.BakeRsaProvider**</pattern>
     <pattern>bakecraft.shim.RenderShards**</pattern>
+    <!-- Step 7 round 15: XR reflective DynamicRegistries.builtin()
+         threw (desktop: 126 template pools); Singleplayer died in
+         ListPoolElement codec, elements empty. Builtin registry
+         graph (pools, biomes, dimensions, processors) is reached
+         through codec/static-init chains tree-shaking strips.
+         Direct call in Step7Sections + force-link the graph. -->
+    <pattern>net.minecraft.core.**</pattern>
+    <pattern>net.minecraft.world.level.levelgen.**</pattern>
+    <pattern>net.minecraft.world.level.biome.**</pattern>
+    <pattern>net.minecraft.world.level.dimension.**</pattern>
+    <pattern>net.minecraft.world.level.levelgen.feature.structures.**</pattern>
   </forceLinkClasses>
 </config>
