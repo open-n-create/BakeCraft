@@ -794,7 +794,8 @@ public final class Step7Sections {
                 VanillaPackResources serverPack =
                         new VanillaPackResources("minecraft");
                 String[] probePaths = {
-                    "worldgen/template_pool", "worldgen", "", "tags"
+                    "worldgen/template_pool", "worldgen/biome",
+                    "worldgen", "", "tags"
                 };
                 int best = 0;
                 StringBuilder probeLog = new StringBuilder();
@@ -895,6 +896,35 @@ public final class Step7Sections {
                             .append(java.util.Arrays
                                     .hashCode((Object[]) touched)
                                     != 0);
+                    // Direct registry vs snapshot: distinguishes
+                    // clinit-not-run (direct=0) from stale
+                    // BUILTIN snapshot (direct=79, biome=0).
+                    probeLog.append(" directBiome=")
+                            .append(net.minecraft.data
+                                    .BuiltinRegistries.BIOME
+                                    .entrySet().size())
+                            .append(" directFeature=")
+                            .append(net.minecraft.data
+                                    .BuiltinRegistries
+                                    .CONFIGURED_FEATURE
+                                    .entrySet().size());
+                    try {
+                        java.io.InputStream bin = serverPack
+                                .getResource(PackType.SERVER_DATA,
+                                        new ResourceLocation(
+                                                "minecraft",
+                                                "worldgen/biome/plains.json"));
+                        int bb = 0; byte[] buf2 = new byte[8192];
+                        int nn;
+                        while ((nn = bin.read(buf2)) > 0) bb += nn;
+                        bin.close();
+                        probeLog.append(" plainsJsonBytes=")
+                                .append(bb);
+                    } catch (Throwable e) {
+                        probeLog.append(" plainsJsonBytes=ERR:")
+                                .append(e.getClass()
+                                        .getSimpleName());
+                    }
                     net.minecraft.core.RegistryAccess
                             .RegistryHolder access =
                             net.minecraft.core.RegistryAccess

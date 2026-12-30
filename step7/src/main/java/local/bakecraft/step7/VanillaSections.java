@@ -195,6 +195,32 @@ public final class VanillaSections {
         // particle, block entity, menu, attribute... exactly as
         // net.minecraft.client.main.Main does before opening a window.
         section(out, "vanilla-bootstrap", new Section() { public String run() {
+            // Round 17: XR biome=0 despite probe-time touches.
+            // RegistryAccess.BUILTIN is a static snapshot holder;
+            // if builtin() ran before registration clinits, the
+            // snapshot copies empty and later touches never update
+            // it. Client jar has NO data/minecraft/worldgen JSON
+            // (verified: 0 entries), so datapack load cannot fill
+            // biomes either. Touch every registration clinit
+            // BEFORE Bootstrap/Minecraft, via method calls that
+            // cannot be field-inlined away.
+            Object[] touched = {
+                net.minecraft.data.worldgen.Pools.bootstrap(),
+                net.minecraft.data.worldgen.biome.Biomes.byId(1),
+                net.minecraft.data.worldgen.biome.Biomes.PLAINS,
+                net.minecraft.data.worldgen.Features.END_SPIKE,
+                net.minecraft.data.worldgen.Carvers.CAVE,
+                net.minecraft.data.worldgen.SurfaceBuilders.BADLANDS,
+                net.minecraft.data.worldgen.StructureFeatures
+                        .PILLAGER_OUTPOST,
+                net.minecraft.data.worldgen.ProcessorLists.EMPTY,
+                net.minecraft.world.level.dimension.DimensionType
+                        .OVERWORLD_LOCATION,
+                net.minecraft.world.level.levelgen
+                        .NoiseGeneratorSettings.OVERWORLD
+            };
+            int directBiomes = net.minecraft.data.BuiltinRegistries
+                    .BIOME.entrySet().size();
             Bootstrap.bootStrap();
             return "vanilla bootstrap done"
                  + " blocks=" + Registry.BLOCK.keySet().size()
@@ -208,7 +234,9 @@ public final class VanillaSections {
                  + " particles=" + Registry.PARTICLE_TYPE.keySet().size()
                  + " blockEntities=" + Registry.BLOCK_ENTITY_TYPE.keySet().size()
                  + " menus=" + Registry.MENU.keySet().size()
-                 + " attributes=" + Registry.ATTRIBUTE.keySet().size();
+                 + " attributes=" + Registry.ATTRIBUTE.keySet().size()
+                 + " touched=" + touched.length
+                 + " directBiomes=" + directBiomes;
         }});
 
         section(out, "vanilla-registry-lookup", new Section() { public String run() {
