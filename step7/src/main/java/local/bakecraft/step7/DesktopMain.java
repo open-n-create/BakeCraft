@@ -191,6 +191,25 @@ public final class DesktopMain {
                         "title gradient not suppressed grad1="
                         + grad1 + " grad2=" + grad2
                         + " expect >=1 per title frame");
+            // Round 28: portrait-drawable fallback. Virtual
+            // landscape 1792x828 rotated +90 into 828x1792 must
+            // reach the FF draw (rot=90 in diag); reset after.
+            org.lwjgl.opengl.GL11.setDisplayTransform(
+                    90, 828, 1792, 1792, 828);
+            Step7Sections.renderScreen(1.0);
+            String rotDiag = org.lwjgl.opengl.GL11.ffDiag();
+            int[] full = org.lwjgl.opengl.GL11.transformRect(
+                    0, 0, 1792, 828);
+            org.lwjgl.opengl.GL11.setDisplayTransform(
+                    0, 1792, 828, 1792, 828);
+            out.println("desktop display rotation diag " + rotDiag
+                    + " fullRect=" + full[0] + "," + full[1]
+                    + "," + full[2] + "," + full[3]);
+            if (!rotDiag.contains("rot=90")
+                    || full[0] != 0 || full[1] != 0
+                    || full[2] != 828 || full[3] != 1792)
+                throw new IllegalStateException(
+                        "display rotation not applied: " + rotDiag);
             if (!rendered || draws < 5)
                 throw new IllegalStateException(
                         "real screen drew too little draws=" + draws);

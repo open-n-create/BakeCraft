@@ -7,10 +7,14 @@ import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL30;
 
+import org.robovm.apple.coregraphics.CGAffineTransform;
 import org.robovm.apple.coregraphics.CGPoint;
 import org.robovm.apple.coregraphics.CGRect;
 import org.robovm.apple.coregraphics.CGSize;
 import org.robovm.apple.foundation.NSAutoreleasePool;
+import org.robovm.apple.foundation.NSError;
+import org.robovm.apple.foundation.NSKeyValueCoder;
+import org.robovm.apple.foundation.NSNumber;
 import org.robovm.apple.foundation.NSSet;
 import org.robovm.apple.glkit.GLKView;
 import org.robovm.apple.glkit.GLKViewController;
@@ -24,8 +28,14 @@ import org.robovm.apple.uikit.UIApplication;
 import org.robovm.apple.uikit.UIApplicationDelegateAdapter;
 import org.robovm.apple.uikit.UIApplicationLaunchOptions;
 import org.robovm.apple.uikit.UIColor;
+import org.robovm.apple.uikit.UIDevice;
+import org.robovm.apple.uikit.UIDeviceOrientation;
 import org.robovm.apple.uikit.UIEvent;
+import org.robovm.apple.uikit.UIInterfaceOrientation;
 import org.robovm.apple.uikit.UIInterfaceOrientationMask;
+import org.robovm.apple.uikit.UIWindowScene;
+import org.robovm.apple.uikit.UIWindowSceneGeometryPreferencesIOS;
+import org.robovm.objc.block.VoidBlock1;
 import org.robovm.apple.uikit.UIFont;
 import org.robovm.apple.uikit.UILabel;
 import org.robovm.apple.uikit.UITextView;
@@ -81,6 +91,10 @@ public class Main extends UIApplicationDelegateAdapter {
             new java.util.HashSet<String>();
     private boolean tickSeen, drawSeen;
     private int lastDrawableW, lastDrawableH;
+    // Round 28 virtual landscape: physical drawable may stay
+    // portrait in LiveContainer; vanilla sees virtualW x virtualH.
+    private int virtualW, virtualH, displayRotation;
+    private int orientationRequests;
     private int tickCount, drawCount;
     private String stage = "launch";
     private int errClear, errDraw, errInit;
@@ -163,6 +177,10 @@ public class Main extends UIApplicationDelegateAdapter {
         @Override public UIInterfaceOrientationMask getSupportedInterfaceOrientations() {
             return UIInterfaceOrientationMask.Landscape;
         }
+        @Override public UIInterfaceOrientation
+                getPreferredInterfaceOrientationForPresentation() {
+            return UIInterfaceOrientation.LandscapeRight;
+        }
     }
 
     // GLSL ES 3.00: the context is GLES3 and GL20.glShaderSource
@@ -196,6 +214,102 @@ public class Main extends UIApplicationDelegateAdapter {
         "  fragColor = vec4(vColor * tex.rgb, 1.0);\n" +
         "}\n";
 
+    @Override
+    public UIInterfaceOrientationMask getSupportedInterfaceOrientations(
+            UIApplication app, UIWindow win) {
+        return UIInterfaceOrientationMask.Landscape;
+    }
+
+    private UIInterfaceOrientation interfaceOrientation() {
+        try {
+            UIWindowScene scene = window == null ? null
+                    : window.getWindowScene();
+            if (scene != null && scene.getInterfaceOrientation() != null)
+                return scene.getInterfaceOrientation();
+        } catch (Throwable ignored) {}
+        try {
+            if (viewController != null
+                    && viewController.getInterfaceOrientation() != null)
+                return viewController.getInterfaceOrientation();
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private String orientationState() {
+        Object io = interfaceOrientation();
+        Object dev = null;
+        try { dev = UIDevice.getCurrentDevice().getOrientation(); }
+        catch (Throwable ignored) {}
+        return "interface=" + io + " device=" + dev
+                + " scene=" + (window != null
+                        && window.getWindowScene() != null);
+    }
+
+    /** Round 28: ask UIKit every way available to rotate the
+     *  host scene landscape. LiveContainer may ignore all of it
+     *  (guest plist/VC already ignored round 27); the rotated
+     *  render fallback in render() covers that case. */
+    private void forceLandscape(String reason) {
+        orientationRequests++;
+        StringBuilder log = new StringBuilder("orientation request #")
+                .append(orientationRequests).append(" ").append(reason)
+                .append(" ").append(orientationState());
+        try {
+            if (viewController != null)
+                viewController.setNeedsUpdateOfSupportedInterfaceOrientations();
+            UIViewController.attemptRotationToDeviceOrientation();
+            log.append(" attemptRotation=ok");
+        } catch (Throwable t) { log.append(" attemptRotation=").append(t); }
+        try {
+            UIWindowScene scene = window == null ? null
+                    : window.getWindowScene();
+            if (scene != null) {
+                scene.requestGeometryUpdate(
+                        new UIWindowSceneGeometryPreferencesIOS(
+                                UIInterfaceOrientationMask.Landscape),
+                        new VoidBlock1<NSError>() {
+                            public void invoke(NSError err) {
+                                synchronized (results) {
+                                    results.append("orientation geometry error=")
+                                           .append(err).append("\n");
+                                }
+                                resultsVersion++;
+                            }
+                        });
+                log.append(" geometry=ok");
+            } else log.append(" geometry=no-scene");
+        } catch (Throwable t) { log.append(" geometry=").append(t); }
+        try {
+            // Classic force: UIDevice orientation is read-only in
+            // the API, KVC setValue is the known workaround.
+            // 3 = UIInterfaceOrientationLandscapeRight raw value.
+            new NSKeyValueCoder(UIDevice.getCurrentDevice())
+                    .setValueForKey("orientation", NSNumber.valueOf(3));
+            log.append(" setValue=ok");
+        } catch (Throwable t) { log.append(" setValue=").append(t); }
+        synchronized (results) { results.append(log).append("\n"); }
+        resultsVersion++;
+        flushResults();
+    }
+
+    /** Rotation for the fallback: interface LandscapeRight
+     *  (camera left) renders +90 into a portrait buffer,
+     *  LandscapeLeft -90. Device orientation names are the
+     *  opposite of interface names for landscape. Default
+     *  +90 (the forced target) when both are portrait/unknown. */
+    private int fallbackRotation() {
+        UIInterfaceOrientation io = interfaceOrientation();
+        if (io == UIInterfaceOrientation.LandscapeRight) return 90;
+        if (io == UIInterfaceOrientation.LandscapeLeft) return -90;
+        try {
+            UIDeviceOrientation dev =
+                    UIDevice.getCurrentDevice().getOrientation();
+            if (dev == UIDeviceOrientation.LandscapeLeft) return 90;
+            if (dev == UIDeviceOrientation.LandscapeRight) return -90;
+        } catch (Throwable ignored) {}
+        return 90;
+    }
+
     private boolean earlyTapLogged;
     void onTouch(double pointX, double pointY, int action) {
         // Round 11: no screen clicks until async init settles.
@@ -214,16 +328,27 @@ public class Main extends UIApplicationDelegateAdapter {
             }
             return;
         }
-        // Map view points to drawable pixels via actual bounds:
-        // landscape drawable 1792x828 over 896x414pt bounds.
+        // Map view points to VIRTUAL landscape pixels. Actual
+        // landscape drawable: straight scale. Portrait drawable
+        // fallback: inverse of the GL display rotation.
         CGRect b = glView.getBounds();
         double bw = b.getWidth() > 0 ? b.getWidth() : pointX;
         double bh = b.getHeight() > 0 ? b.getHeight() : pointY;
-        double dw = lastDrawableW > 0 ? lastDrawableW
+        double dw = virtualW > 0 ? virtualW
                 : bw * UIScreen.getMainScreen().getScale();
-        double dh = lastDrawableH > 0 ? lastDrawableH
+        double dh = virtualH > 0 ? virtualH
                 : bh * UIScreen.getMainScreen().getScale();
-        double x = pointX / bw * dw, y = pointY / bh * dh;
+        double x, y;
+        if (displayRotation == 90) {
+            x = (1.0 - pointY / bh) * dw;
+            y = (pointX / bw) * dh;
+        } else if (displayRotation == -90) {
+            x = (pointY / bh) * dw;
+            y = (1.0 - pointX / bw) * dh;
+        } else {
+            x = pointX / bw * dw;
+            y = pointY / bh * dh;
+        }
         if (action == -1) GLFW.injectCursorPos(x, y);
         else GLFW.injectMouseButton(0, action, x, y);
     }
@@ -304,18 +429,33 @@ public class Main extends UIApplicationDelegateAdapter {
                     + (error != null ? "\nERROR: " + error : "") + "\n");
             return;
         }
-        boolean drawableChanged = w != lastDrawableW || h != lastDrawableH;
+        // Round 28 virtual landscape: vanilla always sees a
+        // landscape framebuffer. Drawable landscape = direct.
+        // Drawable portrait (LiveContainer ignored rotation,
+        // round 27: 828x1792, gui 414x896, title clipped black)
+        // = render rotated into the portrait buffer via GL11
+        // display transform; touch inverse-mapped in onTouch.
+        int vw = Math.max(w, h), vh = Math.min(w, h);
+        int rot = w >= h ? 0 : fallbackRotation();
+        boolean drawableChanged = w != lastDrawableW || h != lastDrawableH
+                || vw != virtualW || vh != virtualH
+                || rot != displayRotation;
         if (drawableChanged) {
             lastDrawableW = w; lastDrawableH = h;
+            virtualW = vw; virtualH = vh; displayRotation = rot;
+            GL11.setDisplayTransform(rot, w, h, vw, vh);
             CGRect vb = glView.getBounds();
             CGRect wb = window != null ? window.getBounds() : vb;
             synchronized (results) {
                 results.append("dims drawable=").append(w).append("x").append(h)
+                       .append(" virtual=").append(vw).append("x").append(vh)
+                       .append(" rot=").append(rot)
                        .append(" viewBounds=").append((int) vb.getWidth())
                        .append("x").append((int) vb.getHeight())
                        .append(" windowBounds=").append((int) wb.getWidth())
                        .append("x").append((int) wb.getHeight())
                        .append(" scale=").append(UIScreen.getMainScreen().getScale())
+                       .append(" ").append(orientationState())
                        .append("\n");
             }
             resultsVersion++;
@@ -323,12 +463,14 @@ public class Main extends UIApplicationDelegateAdapter {
             // Round 26: do NOT force glView frame here. Round 25
             // setFrame inside draw fought rotation, drawable
             // oscillated, screen black, overlay/COPY LOGS gone.
-            // Round 24 startup (no frame forcing) rendered fine;
-            // window sync below fixes gui dims after rotation.
         }
-        GLFW.attach(w, h);
+        // Keep asking UIKit to rotate for real while portrait;
+        // if it ever lands, rot drops to 0 and direct path runs.
+        if (rot != 0 && drawCount % 90 == 0 && orientationRequests < 12)
+            forceLandscape("drawable-portrait");
+        GLFW.attach(vw, vh);
         if (drawableChanged && titleDone) {
-            String sync = Step7Sections.syncWindowSize(w, h);
+            String sync = Step7Sections.syncWindowSize(vw, vh);
             synchronized (results) {
                 results.append("dims window sync ").append(sync).append("\n");
             }
@@ -378,7 +520,7 @@ public class Main extends UIApplicationDelegateAdapter {
         // Minecraft-shaped frame: poll, clear, draw, swap
         GLFW.glfwPollEvents();
         stage = "clear";
-        GL11.glViewport(0, 0, w, h);
+        GL11.glViewportPhysical(0, 0, w, h);
         GL11.glClearColor(0f, 0f, 0f, 1f); // launch straight into game: black until title
         GL11.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
         errClear = GL11.glGetError();
@@ -424,7 +566,7 @@ public class Main extends UIApplicationDelegateAdapter {
             GL11.glDisable(GL11.GL_CULL_FACE);
             GL11.glDisable(GL11.GL_SCISSOR_TEST);
             GL11.glColorMask(true, true, true, true);
-            int guiScale = Math.max(1, Math.min(w / 320, h / 240));
+            int guiScale = Math.max(1, Math.min(virtualW / 320, virtualH / 240));
             if (guiScale < 1) guiScale = 1;
             // Each stage isolated: one throwing stage must not kill
             // the frame or leave the Tesselator builder building for
@@ -445,17 +587,17 @@ public class Main extends UIApplicationDelegateAdapter {
             }
             if (!realScreen) {
                 try {
-                    Step7Sections.renderPanorama(w / guiScale, h / guiScale, t);
+                    Step7Sections.renderPanorama(virtualW / guiScale, virtualH / guiScale, t);
                 } catch (Throwable th) { renderStageFailed("panorama", th); }
                 // Panorama wrote depth; GUI/title/text start from a
                 // clean depth buffer like vanilla's GUI pass.
                 GL11.glDisable(GL11.GL_DEPTH_TEST);
                 GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
                 try {
-                    TitleSections.renderTitle(w / guiScale, h / guiScale);
+                    TitleSections.renderTitle(virtualW / guiScale, virtualH / guiScale);
                 } catch (Throwable th) { renderStageFailed("title", th); }
                 try {
-                    Step7Sections.renderText(w / guiScale, h / guiScale, t);
+                    Step7Sections.renderText(virtualW / guiScale, virtualH / guiScale, t);
                 } catch (Throwable th) { renderStageFailed("text", th); }
             }
             if (!titleDiagLogged) {
@@ -492,10 +634,23 @@ public class Main extends UIApplicationDelegateAdapter {
         // clamped inside actual view bounds, front-most.
         if (bw <= 0 || bh <= 0) return;
         if (copyButton != null) {
-            copyButton.setFrame(new CGRect(
-                    new CGPoint(Math.max(0, bw - 112),
-                            Math.max(0, bh - 42)),
-                    new CGSize(104, 34)));
+            if (displayRotation == 90) {
+                // Virtual bottom-right = portrait top-right edge,
+                // text reading bottom-to-top.
+                copyButton.setTransform(
+                        CGAffineTransform.createRotation(-Math.PI / 2));
+                copyButton.setCenter(new CGPoint(bw - 20, 62));
+            } else if (displayRotation == -90) {
+                copyButton.setTransform(
+                        CGAffineTransform.createRotation(Math.PI / 2));
+                copyButton.setCenter(new CGPoint(20, bh - 62));
+            } else {
+                copyButton.setTransform(CGAffineTransform.Identity());
+                copyButton.setFrame(new CGRect(
+                        new CGPoint(Math.max(0, bw - 112),
+                                Math.max(0, bh - 42)),
+                        new CGSize(104, 34)));
+            }
             copyButton.setHidden(false);
             copyButton.setAlpha(1.0);
             glView.bringSubviewToFront(copyButton);
@@ -726,6 +881,7 @@ public class Main extends UIApplicationDelegateAdapter {
 
         window.setRootViewController(vc);
         window.makeKeyAndVisible();
+        forceLandscape("launch");
 
         updateDelegate = new GLKViewControllerDelegateAdapter() {
             @Override

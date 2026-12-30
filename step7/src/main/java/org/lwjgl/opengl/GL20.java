@@ -181,7 +181,8 @@ public final class GL20 {
         if (GlNative.available) GlNative.glUniformMatrix4fv(loc, 1, transpose, GlNative.floatsPtr(value, 0, value.length));
     }
     public static void glScissor(int x, int y, int w, int h) {
-        if (GlNative.available) GlNative.glScissor(x, y, w, h);
+        int[] r = GL11.transformRect(x, y, w, h);
+        if (GlNative.available) GlNative.glScissor(r[0], r[1], r[2], r[3]);
     }
     public static void glCopyTexSubImage2D(int target, int level, int xoff, int yoff, int x, int y, int w, int h) {
         if (GlNative.available) GlNative.glCopyTexSubImage2D(target, level, xoff, yoff, x, y, w, h);

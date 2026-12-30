@@ -13,7 +13,11 @@ public final class GL30 {
     // (0 = screen) in RenderTarget.unbindWrite() etc., so capture the
     // GLKView default FBO and translate bind(0) to it everywhere.
     private static int defaultFbo = 0;
+    private static int boundFbo = 0;
     public static int defaultFramebuffer() { return defaultFbo; }
+    public static boolean isDefaultBound() {
+        return boundFbo == 0 || boundFbo == defaultFbo;
+    }
     public static void captureDefaultFramebuffer() {
         if (!GlNative.available) return;
         org.robovm.rt.bro.ptr.IntPtr out = new org.robovm.rt.bro.ptr.IntPtr(0);
@@ -23,6 +27,7 @@ public final class GL30 {
     }
     public static int glGenFramebuffers() { return GlNative.genOne(2); }
     public static void glBindFramebuffer(int target, int fb) {
+        boundFbo = fb;
         if (!GlNative.available) return;
         if (defaultFbo == 0) captureDefaultFramebuffer();
         if (fb == 0 && defaultFbo != 0) fb = defaultFbo;

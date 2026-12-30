@@ -98,6 +98,46 @@ public final class GL11 {
     private static int boundTexture, activeUnit, clientUnit;
     private static final int[] boundTextures = new int[8];
     private static final int[] viewport = {0, 0, 854, 480};
+    // Round 28: LiveContainer can keep the GLKView drawable portrait
+    // (828x1792) while the device/interface is landscape, ignoring
+    // the guest plist + VC mask. Main then gives vanilla a virtual
+    // landscape framebuffer (1792x828) and sets this rotation; the
+    // FF shader MVP is premultiplied so the proven title fills the
+    // portrait buffer rotated, and the compositor presents it
+    // landscape. 0 = drawable already landscape, +90/-90 = fallback.
+    private static int displayRotation;
+    private static int physicalW, physicalH, virtualW, virtualH;
+    public static void setDisplayTransform(int rotationDegrees,
+            int physW, int physH, int virtW, int virtH) {
+        displayRotation = rotationDegrees;
+        physicalW = physW; physicalH = physH;
+        virtualW = virtW; virtualH = virtH;
+    }
+    public static int displayRotation() { return displayRotation; }
+    private static boolean rotatedDefault() {
+        return displayRotation != 0 && GL30.isDefaultBound();
+    }
+    private static float[] displayMatrix() {
+        float[] m = identity();
+        if (displayRotation == 90) { m[0] = 0; m[1] = 1; m[4] = -1; m[5] = 0; }
+        else if (displayRotation == -90) { m[0] = 0; m[1] = -1; m[4] = 1; m[5] = 0; }
+        return m;
+    }
+    /** Virtual landscape rect (GL bottom origin) -> physical rect. */
+    public static int[] transformRect(int x, int y, int w, int h) {
+        if (!rotatedDefault() || virtualW <= 0 || virtualH <= 0)
+            return new int[]{x, y, w, h};
+        double sx = (double) physicalW / virtualH;
+        double sy = (double) physicalH / virtualW;
+        if (displayRotation == 90) {
+            return new int[]{(int) Math.round((virtualH - y - h) * sx),
+                    (int) Math.round(x * sy),
+                    (int) Math.round(h * sx), (int) Math.round(w * sy)};
+        }
+        return new int[]{(int) Math.round(y * sx),
+                (int) Math.round((virtualW - x - w) * sy),
+                (int) Math.round(h * sx), (int) Math.round(w * sy)};
+    }
     private static long drawCalls, verticesDrawn;
     public static long drawCallCount() { return drawCalls; }
     public static long vertexCount() { return verticesDrawn; }
@@ -214,6 +254,11 @@ public final class GL11 {
     public static void glClearStencil(int s) { if (GlNative.available) GlNative.glClearStencil(s); }
     public static void glViewport(int x, int y, int w, int h) {
         viewport[0] = x; viewport[1] = y; viewport[2] = w; viewport[3] = h;
+        int[] r = transformRect(x, y, w, h);
+        if (GlNative.available) GlNative.glViewport(r[0], r[1], r[2], r[3]);
+    }
+    /** Host-only: physical drawable viewport, no virtual transform. */
+    public static void glViewportPhysical(int x, int y, int w, int h) {
         if (GlNative.available) GlNative.glViewport(x, y, w, h);
     }
     // Only GLES3-valid caps may reach the native driver; desktop
@@ -348,7 +393,9 @@ public final class GL11 {
         if (!GlNative.available || pixels == null) return;
         // Round 22: actually return the pixels (probe readback was
         // discarding them, so frame-sequence probes read zeros).
-        byte[] data = GlNative.readPixels(x, y, w, h);
+        int[] r = transformRect(x, y, w, h);
+        byte[] data = GlNative.readPixels(r[0], r[1],
+                Math.max(1, r[2]), Math.max(1, r[3]));
         ByteBuffer d = pixels.duplicate();
         d.put(data, 0, Math.min(data.length, d.remaining()));
     }
@@ -622,6 +669,7 @@ public final class GL11 {
             readVertex(texPtr, idx, verts, o + 7, 2, new float[]{0, 0});
         }
         float[] mvp = multiply(projection.peek(), modelView.peek());
+        if (rotatedDefault()) mvp = multiply(displayMatrix(), mvp);
         if (GlNative.available) ensureFixedFunctionProgram();
         boolean diagUseTex = texEnabled && texPtr.enabled && boundTexture != 0;
         if (indices.length > 0) {
@@ -633,6 +681,7 @@ public final class GL11 {
                     + " uv0=" + verts[7] + "," + verts[8]
                     + " mvp00=" + mvp[0] + " mvp11=" + mvp[5]
                     + " mvp12=" + mvp[12] + " mvp13=" + mvp[13] + " mvp14=" + mvp[14]
+                    + " rot=" + (rotatedDefault() ? displayRotation : 0)
                     + " alphaOn=" + alphaEnabled + " alphaFunc=" + alphaFunc
                     + " alphaRef=" + alphaRef + " prog=" + ffProgram
                     + (ffError.length() > 0 ? " " + ffError : "");
