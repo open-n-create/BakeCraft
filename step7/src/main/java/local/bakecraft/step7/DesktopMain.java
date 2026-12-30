@@ -200,9 +200,9 @@ public final class DesktopMain {
             String rotDiag = org.lwjgl.opengl.GL11.ffDiag();
             int[] full = org.lwjgl.opengl.GL11.transformRect(
                     0, 0, 1792, 828);
+            String corners = org.lwjgl.opengl.GL11.cornerDiag();
             org.lwjgl.opengl.GL11.setDisplayTransform(
                     0, 1792, 828, 1792, 828);
-            String corners = org.lwjgl.opengl.GL11.cornerDiag();
             out.println("desktop display corners " + corners);
             if (!corners.equals("corners 828,0 828,1792 0,1792 0,0"))
                 throw new IllegalStateException("corner map wrong: " + corners);
