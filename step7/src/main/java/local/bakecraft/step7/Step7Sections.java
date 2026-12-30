@@ -435,11 +435,12 @@ public final class Step7Sections {
                     }
                 }
             }
-            List packs = findListField(rm, "PackResources");
-            if (packs == null || packs.isEmpty()) {
-                packs = new ArrayList();
-                if (vanillaPack != null) packs.add(vanillaPack);
-            }
+            // Use our proven BakePack over the baked full assets.
+            // The client's own pack list (asset-index pack over an
+            // empty assets dir) cannot serve colormap/font files:
+            // desktop round 9 light reload died on grass.png.
+            List packs = new ArrayList();
+            if (vanillaPack != null) packs.add(vanillaPack);
             ((SimpleReloadableResourceManager) rm).reload(
                     DIRECT, DIRECT, packs,
                     CompletableFuture.completedFuture(
@@ -511,7 +512,7 @@ public final class Step7Sections {
                             "textures/gui/widgets.png"));
             return lightReloadDetail;
         } catch (Throwable t) {
-            lightReloadDetail = "lightReload FAILED\n"
+            lightReloadDetail = "lightReload FAILED keptSoFar in log above\n"
                     + VanillaSections.trace(t).trim();
             return lightReloadDetail;
         }
