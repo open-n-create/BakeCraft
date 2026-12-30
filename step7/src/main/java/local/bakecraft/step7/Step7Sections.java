@@ -846,6 +846,31 @@ public final class Step7Sections {
                     while ((n = in.read(buf)) > 0) bytes += n;
                     in.close();
                 }
+                // Template pools are code-registered builtin
+                // (client jar has no worldgen/template_pool JSON:
+                // root=2782 tags=147 worldgen=0 on desktop).
+                // XR codec crash = builtin registry empty/stale.
+                try {
+                    Object access = net.minecraft.core
+                            .DynamicRegistries.builtin();
+                    java.lang.reflect.Method reg = access.getClass()
+                            .getMethod("registryOrThrow",
+                                    net.minecraft.resources
+                                            .ResourceKey.class);
+                    Object poolReg = reg.invoke(access,
+                            net.minecraft.core.Registry
+                                    .TEMPLATE_POOL_REGISTRY);
+                    int poolSize = ((java.util.Collection)
+                            poolReg.getClass()
+                                    .getMethod("entrySet")
+                                    .invoke(poolReg)).size();
+                    datapackPoolCount = poolSize;
+                    probeLog.append(" builtinPools=")
+                            .append(poolSize);
+                } catch (Throwable t) {
+                    probeLog.append(" builtinPools=ERR:")
+                            .append(t);
+                }
                 plog("datapack probe " + probeLog
                         + " pools=" + datapackPoolCount
                         + " sample=" + sample
