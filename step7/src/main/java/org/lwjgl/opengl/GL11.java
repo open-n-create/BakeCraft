@@ -138,6 +138,20 @@ public final class GL11 {
                 (int) Math.round((virtualW - x - w) * sy),
                 (int) Math.round(h * sx), (int) Math.round(w * sy)};
     }
+    /** Desktop diag: virtual NDC corners -> physical pixels. */
+    public static String cornerDiag() {
+        float[] m = displayMatrix();
+        float[][] corners = {{-1,-1},{1,-1},{1,1},{-1,1}};
+        StringBuilder sb = new StringBuilder("corners");
+        for (float[] c : corners) {
+            float x = m[0]*c[0] + m[4]*c[1] + m[12];
+            float y = m[1]*c[0] + m[5]*c[1] + m[13];
+            int px = Math.round((x + 1f) / 2f * physicalW);
+            int py = Math.round((y + 1f) / 2f * physicalH);
+            sb.append(" ").append(px).append(",").append(py);
+        }
+        return sb.toString();
+    }
     private static long drawCalls, verticesDrawn;
     public static long drawCallCount() { return drawCalls; }
     public static long vertexCount() { return verticesDrawn; }

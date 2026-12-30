@@ -435,6 +435,17 @@ public class Main extends UIApplicationDelegateAdapter {
         // round 27: 828x1792, gui 414x896, title clipped black)
         // = render rotated into the portrait buffer via GL11
         // display transform; touch inverse-mapped in onTouch.
+        // Round 29: XR screenshot proved drawable dims are swapped
+        // vs landscape bounds (content filled exactly 828px of a
+        // 1792-wide canvas, rotated+cropped): the GL framebuffer is
+        // landscape, getDrawableWidth/Height report portrait. Trust
+        // bounds*scale for physical size; rotation fallback only
+        // when bounds are portrait too.
+        CGRect bounds0 = glView.getBounds();
+        double scale0 = UIScreen.getMainScreen().getScale();
+        int bwPx = (int) Math.round(bounds0.getWidth() * scale0);
+        int bhPx = (int) Math.round(bounds0.getHeight() * scale0);
+        if (bwPx > bhPx && w < h) { w = bwPx; h = bhPx; }
         int vw = Math.max(w, h), vh = Math.min(w, h);
         int rot = w >= h ? 0 : fallbackRotation();
         boolean drawableChanged = w != lastDrawableW || h != lastDrawableH

@@ -202,6 +202,10 @@ public final class DesktopMain {
                     0, 0, 1792, 828);
             org.lwjgl.opengl.GL11.setDisplayTransform(
                     0, 1792, 828, 1792, 828);
+            String corners = org.lwjgl.opengl.GL11.cornerDiag();
+            out.println("desktop display corners " + corners);
+            if (!corners.equals("corners 828,0 828,1792 0,1792 0,0"))
+                throw new IllegalStateException("corner map wrong: " + corners);
             out.println("desktop display rotation diag " + rotDiag
                     + " fullRect=" + full[0] + "," + full[1]
                     + "," + full[2] + "," + full[3]);
