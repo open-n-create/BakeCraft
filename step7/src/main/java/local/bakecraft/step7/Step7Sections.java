@@ -792,30 +792,62 @@ public final class Step7Sections {
             try {
                 VanillaPackResources serverPack =
                         new VanillaPackResources("minecraft");
-                java.util.Collection<ResourceLocation> pools =
-                        serverPack.getResources(
-                                PackType.SERVER_DATA, "minecraft",
-                                "worldgen/template_pool", 10,
+                String[] probePaths = {
+                    "worldgen/template_pool", "worldgen", "", "tags"
+                };
+                int best = 0;
+                StringBuilder probeLog = new StringBuilder();
+                for (String pp : probePaths) {
+                    java.util.Collection<ResourceLocation> found =
+                            serverPack.getResources(
+                                    PackType.SERVER_DATA, "minecraft",
+                                    pp, 10,
+                                    new Predicate<String>() {
+                                        public boolean test(String s) {
+                                            return s.endsWith(".json");
+                                        }
+                                    });
+                    probeLog.append(pp.isEmpty() ? "<root>" : pp)
+                            .append('=').append(found.size())
+                            .append(' ');
+                    if (found.size() > best) best = found.size();
+                    if (pp.equals("worldgen/template_pool")
+                            && !found.isEmpty()) {
+                        datapackPoolCount = found.size();
+                    }
+                }
+                // Also via a SERVER_DATA resource manager, the
+                // exact shape datapack registry loading uses.
+                SimpleReloadableResourceManager serverRm =
+                        new SimpleReloadableResourceManager(
+                                PackType.SERVER_DATA);
+                serverRm.add(serverPack);
+                java.util.Collection<ResourceLocation> viaRm =
+                        serverRm.listResources(
+                                "worldgen/template_pool",
                                 new Predicate<String>() {
                                     public boolean test(String s) {
                                         return s.endsWith(".json");
                                     }
                                 });
-                datapackPoolCount = pools.size();
-                String sample = pools.isEmpty() ? "none"
-                        : pools.iterator().next().toString();
+                probeLog.append("viaRm=").append(viaRm.size());
+                if (datapackPoolCount < 0)
+                    datapackPoolCount = viaRm.size();
+                String sample = viaRm.isEmpty() ? "none"
+                        : viaRm.iterator().next().toString();
                 int bytes = -1;
-                if (!pools.isEmpty()) {
+                if (!viaRm.isEmpty()) {
                     java.io.InputStream in = serverPack.getResource(
                             PackType.SERVER_DATA,
-                            pools.iterator().next());
+                            viaRm.iterator().next());
                     bytes = 0;
                     byte[] buf = new byte[8192];
                     int n;
                     while ((n = in.read(buf)) > 0) bytes += n;
                     in.close();
                 }
-                plog("datapack probe pools=" + datapackPoolCount
+                plog("datapack probe " + probeLog
+                        + " pools=" + datapackPoolCount
                         + " sample=" + sample
                         + " sampleBytes=" + bytes + "\n");
             } catch (Throwable t) {
