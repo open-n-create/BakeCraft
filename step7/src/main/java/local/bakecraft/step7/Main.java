@@ -284,7 +284,7 @@ public class Main extends UIApplicationDelegateAdapter {
             // the API, KVC setValue is the known workaround.
             // 3 = UIInterfaceOrientationLandscapeRight raw value.
             new NSKeyValueCoder(UIDevice.getCurrentDevice())
-                    .setValueForKey("orientation", NSNumber.valueOf(3));
+                    .setValue("orientation", NSNumber.valueOf(3));
             log.append(" setValue=ok");
         } catch (Throwable t) { log.append(" setValue=").append(t); }
         synchronized (results) { results.append(log).append("\n"); }
