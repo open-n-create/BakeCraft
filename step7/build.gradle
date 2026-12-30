@@ -954,7 +954,7 @@ class RewriteMethodVisitor extends MethodVisitor {
     void visitMethodInsn(int opcode, String owner, String name, String desc,
                          boolean isInterface) {
         // Round 23: TitleScreen.render paints two full-screen
-        // fillGradient quads after its (patched no-op) panorama
+        // fill quads after its (patched no-op) panorama
         // call, covering the proven cube renderScreen draws
         // before screen.render. XR round 22 pixel probe proved
         // the order: pxCube=100,4,0,255 then pxScreen=0,0,0,255.
@@ -964,13 +964,10 @@ class RewriteMethodVisitor extends MethodVisitor {
         // under fade-complete state instead of another XR
         // theory round. Blend-state fixes (round 22) did not
         // stop the opaque paint, so do not rely on blend here.
-        if (className != null && className.contains('TitleScreen')) {
-            println "TITLESCREEN CALL ${className}.${methodName} -> ${owner}.${name}${desc} op=${opcode}"
-        }
         if (className == 'net/minecraft/client/gui/screens/TitleScreen' &&
                 methodName == 'render' &&
-                name == 'fillGradient' &&
-                desc == '(Lcom/mojang/blaze3d/vertex/PoseStack;IIIIII)V') {
+                name == 'fill' &&
+                desc == '(Lcom/mojang/blaze3d/vertex/PoseStack;IIIII)V') {
             if (opcode == Opcodes.INVOKESTATIC) {
                 super.visitMethodInsn(Opcodes.INVOKESTATIC,
                     'local/bakecraft/step7/Step7Sections',

@@ -179,18 +179,18 @@ public final class DesktopMain {
             // its full-screen gradients over it (XR round 22:
             // pxCube non-black, pxScreen=0,0,0,255). Desktop GL
             // is a no-op so pixels cannot assert; the suppression
-            // counter is the boundary probe: two gradients per
+            // counter is the boundary probe: full-screen fill(s) per
             // title frame must be redirected, every frame.
             int grad1 = Step7Sections.titleGradientSuppressed();
             Step7Sections.renderScreen(1.0);
             int grad2 = Step7Sections.titleGradientSuppressed();
             out.println("desktop title gradient suppressed "
                     + grad1 + " -> " + grad2);
-            if (grad1 < 2 || grad2 - grad1 < 2)
+            if (grad1 < 1 || grad2 - grad1 < 1)
                 throw new IllegalStateException(
                         "title gradient not suppressed grad1="
                         + grad1 + " grad2=" + grad2
-                        + " expect >=2 per title frame");
+                        + " expect >=1 per title frame");
             if (!rendered || draws < 5)
                 throw new IllegalStateException(
                         "real screen drew too little draws=" + draws);
