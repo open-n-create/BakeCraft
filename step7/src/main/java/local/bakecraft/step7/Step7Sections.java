@@ -1411,10 +1411,19 @@ public final class Step7Sections {
     }
 
     private static void applyGuiOrtho() {
-        ensureTitlePanorama();
         int guiW = minecraft.getWindow().getGuiScaledWidth();
         int guiH = minecraft.getWindow().getGuiScaledHeight();
-        applyGuiOrtho();
+        RenderSystem.matrixMode(GL11.GL_PROJECTION);
+        RenderSystem.loadIdentity();
+        RenderSystem.ortho(0.0, guiW, guiH, 0.0, 1000.0, 3000.0);
+        RenderSystem.matrixMode(GL11.GL_MODELVIEW);
+        RenderSystem.loadIdentity();
+        RenderSystem.translatef(0f, 0f, -2000f);
+        RenderSystem.disableDepthTest();
+        RenderSystem.disableCull();
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.color4f(1f, 1f, 1f, 1f);
     }
 
     /**
@@ -1481,19 +1490,10 @@ public final class Step7Sections {
             lastScreenTickMs = nowMs;
             minecraft.screen.tick();
         }
+        ensureTitlePanorama();
         int guiW = minecraft.getWindow().getGuiScaledWidth();
         int guiH = minecraft.getWindow().getGuiScaledHeight();
-        RenderSystem.matrixMode(GL11.GL_PROJECTION);
-        RenderSystem.loadIdentity();
-        RenderSystem.ortho(0.0, guiW, guiH, 0.0, 1000.0, 3000.0);
-        RenderSystem.matrixMode(GL11.GL_MODELVIEW);
-        RenderSystem.loadIdentity();
-        RenderSystem.translatef(0f, 0f, -2000f);
-        RenderSystem.disableDepthTest();
-        RenderSystem.disableCull();
-        RenderSystem.enableBlend();
-        RenderSystem.defaultBlendFunc();
-        RenderSystem.color4f(1f, 1f, 1f, 1f);
+        applyGuiOrtho();
         double scale = minecraft.getWindow().getGuiScale();
         int mouseX = scale > 0 ? (int) (GLFW.cursorX() / scale) : 0;
         int mouseY = scale > 0 ? (int) (GLFW.cursorY() / scale) : 0;

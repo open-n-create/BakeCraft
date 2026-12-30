@@ -136,6 +136,28 @@ public final class DesktopMain {
                 throw new IllegalStateException(
                         "holder biome=" + holderBiome
                                 + " expect >=50 after sync");
+            // Desktop builtin() copy triggers the clinits, so
+            // the early snapshot above is already full here.
+            // Simulate the XR stale holder directly: a fresh
+            // holder has empty registries; sync must fill it.
+            net.minecraft.core.RegistryAccess.RegistryHolder
+                    fresh = new net.minecraft.core.RegistryAccess
+                            .RegistryHolder();
+            int freshBefore = fresh.registryOrThrow(
+                    net.minecraft.core.Registry.BIOME_REGISTRY)
+                    .entrySet().size();
+            String freshSync =
+                    VanillaSections.syncBuiltinHolder(fresh);
+            int freshAfter = fresh.registryOrThrow(
+                    net.minecraft.core.Registry.BIOME_REGISTRY)
+                    .entrySet().size();
+            out.println("desktop fresh-holder biome "
+                    + freshBefore + " -> " + freshAfter
+                    + " sync=[" + freshSync + "]");
+            if (freshAfter < 50)
+                throw new IllegalStateException(
+                        "fresh holder biome=" + freshAfter
+                                + " expect >=50 after sync");
             Step7Sections.assertRealScreenAssets();
             out.println("step7 real screen assets ok "
                     + Step7Sections.lightReloadDetail());

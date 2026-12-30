@@ -66,8 +66,14 @@ public final class VanillaSections {
      */
     @SuppressWarnings({"rawtypes", "unchecked"})
     public static String syncBuiltinHolder() {
-        net.minecraft.core.RegistryAccess.RegistryHolder holder =
-                net.minecraft.core.RegistryAccess.builtin();
+        return syncBuiltinHolder(
+                net.minecraft.core.RegistryAccess.builtin());
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    public static String syncBuiltinHolder(
+            net.minecraft.core.RegistryAccess.RegistryHolder
+                    holder) {
         Object[][] pairs = {
             {"biome", Registry.BIOME_REGISTRY,
                 net.minecraft.data.BuiltinRegistries.BIOME},
