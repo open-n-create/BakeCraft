@@ -125,11 +125,45 @@ public final class GlNative {
     @Bridge(symbol = "glGetFramebufferAttachmentParameteriv") public static native void glGetFramebufferAttachmentParameteriv(int target, int att, int pname, @Pointer long out);
     @Bridge(symbol = "glBlitFramebuffer") public static native void glBlitFramebuffer(int sx0, int sy0, int sx1, int sy1,
             int dx0, int dy0, int dx1, int dy1, int mask, int filter);
+    @Bridge(symbol = "glGetRenderbufferParameteriv") public static native void glGetRenderbufferParameteriv(int target, int pname, @Pointer long out);
     @Bridge(symbol = "glGenRenderbuffers") public static native void glGenRenderbuffers(int n, @Pointer long out);
     @Bridge(symbol = "glBindRenderbuffer") public static native void glBindRenderbuffer(int target, int rb);
     @Bridge(symbol = "glRenderbufferStorage") public static native void glRenderbufferStorage(int target, int internal, int w, int h);
     @Bridge(symbol = "glFramebufferRenderbuffer") public static native void glFramebufferRenderbuffer(int target, int att, int rbtarget, int rb);
     @Bridge(symbol = "glDeleteRenderbuffers") public static native void glDeleteRenderbuffers(int n, @Pointer long rbs);
+
+    /** Round 30: query helpers for actual framebuffer size.
+     *  Bounds/drawable dims lied in LiveContainer (round 29:
+     *  bounds landscape, attachment portrait, left-strip render);
+     *  the GL attachment itself is the only authority. */
+    public static int[] getIntegerv(int pname, int count) {
+        int[] out = new int[count];
+        if (!available) return out;
+        IntPtr ptr = Struct.allocate(IntPtr.class, count);
+        glGetIntegerv(pname, ptr.getHandle());
+        ptr.asIntBuffer(count).get(out);
+        return out;
+    }
+    public static int getFramebufferAttachmentParameteri(
+            int target, int att, int pname) {
+        if (!available) return 0;
+        IntPtr out = new IntPtr(0);
+        glGetFramebufferAttachmentParameteriv(target, att, pname,
+                out.getHandle());
+        return out.asIntBuffer(1).get(0);
+    }
+    public static int getRenderbufferParameteri(int pname) {
+        if (!available) return 0;
+        IntPtr out = new IntPtr(0);
+        glGetRenderbufferParameteriv(0x8D41, pname, out.getHandle());
+        return out.asIntBuffer(1).get(0);
+    }
+    public static int getTexLevelParameteri(int level, int pname) {
+        if (!available) return 0;
+        IntPtr out = new IntPtr(0);
+        glGetTexLevelParameteriv(0x0DE1, level, pname, out.getHandle());
+        return out.asIntBuffer(1).get(0);
+    }
 
     public static int shaderStatus(int shader) {
         IntPtr out = new IntPtr(0);

@@ -422,30 +422,25 @@ public class Main extends UIApplicationDelegateAdapter {
                 program = 0;
             }
         }
-        int w = (int) glView.getDrawableWidth();
-        int h = (int) glView.getDrawableHeight();
+        int rawW = (int) glView.getDrawableWidth();
+        int rawH = (int) glView.getDrawableHeight();
+        // Round 30: physical size from the actual GL framebuffer
+        // attachment, never bounds/drawable guesses. Round 29
+        // trusted bounds*scale (landscape 1792x828) while the
+        // attachment was portrait: viewport clipped to the left
+        // 828px strip, rotated, COPY LOGS placed offscreen right.
+        // Attachment portrait = rotated fallback (round 28 path);
+        // attachment landscape = direct.
+        int[] attach = null;
+        try { attach = GL30.queryDefaultAttachmentSize(); }
+        catch (Throwable ignored) {}
+        int w = attach != null ? attach[0] : rawW;
+        int h = attach != null ? attach[1] : rawH;
         if (w <= 0 || h <= 0) {
             overlay.setText("BakeCraft LWJGL-shim GLES no JIT\ndrawable size 0 (" + w + "x" + h + ") glReady=" + glReady
                     + (error != null ? "\nERROR: " + error : "") + "\n");
             return;
         }
-        // Round 28 virtual landscape: vanilla always sees a
-        // landscape framebuffer. Drawable landscape = direct.
-        // Drawable portrait (LiveContainer ignored rotation,
-        // round 27: 828x1792, gui 414x896, title clipped black)
-        // = render rotated into the portrait buffer via GL11
-        // display transform; touch inverse-mapped in onTouch.
-        // Round 29: XR screenshot proved drawable dims are swapped
-        // vs landscape bounds (content filled exactly 828px of a
-        // 1792-wide canvas, rotated+cropped): the GL framebuffer is
-        // landscape, getDrawableWidth/Height report portrait. Trust
-        // bounds*scale for physical size; rotation fallback only
-        // when bounds are portrait too.
-        CGRect bounds0 = glView.getBounds();
-        double scale0 = UIScreen.getMainScreen().getScale();
-        int bwPx = (int) Math.round(bounds0.getWidth() * scale0);
-        int bhPx = (int) Math.round(bounds0.getHeight() * scale0);
-        if (bwPx > bhPx && w < h) { w = bwPx; h = bhPx; }
         int vw = Math.max(w, h), vh = Math.min(w, h);
         int rot = w >= h ? 0 : fallbackRotation();
         boolean drawableChanged = w != lastDrawableW || h != lastDrawableH
@@ -457,20 +452,31 @@ public class Main extends UIApplicationDelegateAdapter {
             GL11.setDisplayTransform(rot, w, h, vw, vh);
             CGRect vb = glView.getBounds();
             CGRect wb = window != null ? window.getBounds() : vb;
+            CGRect sb = UIScreen.getMainScreen().getBounds();
             synchronized (results) {
-                results.append("dims drawable=").append(w).append("x").append(h)
+                results.append("dims attach=").append(w).append("x").append(h)
+                       .append(" attachFbo=").append(attach != null ? attach[2] : -1)
+                       .append(" attachType=0x").append(Integer.toHexString(
+                               attach != null ? attach[3] : 0))
+                       .append(" attachName=").append(attach != null ? attach[4] : -1)
+                       .append(" glViewport=").append(attach != null ? attach[5] : -1)
+                       .append("x").append(attach != null ? attach[6] : -1)
+                       .append(" drawableRaw=").append(rawW).append("x").append(rawH)
                        .append(" virtual=").append(vw).append("x").append(vh)
                        .append(" rot=").append(rot)
                        .append(" viewBounds=").append((int) vb.getWidth())
                        .append("x").append((int) vb.getHeight())
                        .append(" windowBounds=").append((int) wb.getWidth())
                        .append("x").append((int) wb.getHeight())
+                       .append(" screenBounds=").append((int) sb.getWidth())
+                       .append("x").append((int) sb.getHeight())
                        .append(" scale=").append(UIScreen.getMainScreen().getScale())
                        .append(" ").append(orientationState())
                        .append("\n");
             }
             resultsVersion++;
-            layoutOverlay(vb.getWidth(), vb.getHeight());
+            flushResults(); // dims on disk even if button unreachable
+            layoutOverlay();
             // Round 26: do NOT force glView frame here. Round 25
             // setFrame inside draw fought rotation, drawable
             // oscillated, screen black, overlay/COPY LOGS gone.
@@ -640,32 +646,33 @@ public class Main extends UIApplicationDelegateAdapter {
         }
     }
 
-    private void layoutOverlay(double bw, double bh) {
-        // Round 27: no overlay/log strips. Small COPY LOGS only,
-        // clamped inside actual view bounds, front-most.
-        if (bw <= 0 || bh <= 0) return;
-        if (copyButton != null) {
-            if (displayRotation == 90) {
-                // Virtual bottom-right = portrait top-right edge,
-                // text reading bottom-to-top.
-                copyButton.setTransform(
-                        CGAffineTransform.createRotation(-Math.PI / 2));
-                copyButton.setCenter(new CGPoint(bw - 20, 62));
-            } else if (displayRotation == -90) {
-                copyButton.setTransform(
-                        CGAffineTransform.createRotation(Math.PI / 2));
-                copyButton.setCenter(new CGPoint(20, bh - 62));
-            } else {
-                copyButton.setTransform(CGAffineTransform.Identity());
-                copyButton.setFrame(new CGRect(
-                        new CGPoint(Math.max(0, bw - 112),
-                                Math.max(0, bh - 42)),
-                        new CGSize(104, 34)));
-            }
-            copyButton.setHidden(false);
-            copyButton.setAlpha(1.0);
-            glView.bringSubviewToFront(copyButton);
-        }
+    private void layoutOverlay() {
+        // Round 30: COPY LOGS always onscreen. It lives on the
+        // window (not glView, whose bounds lied landscape while
+        // only a portrait strip was visible round 29, placing
+        // the button offscreen right). Visible area = window
+        // bounds intersected with screen bounds, whichever is
+        // smaller per axis; frame clamped fully inside it.
+        if (copyButton == null || window == null) return;
+        CGRect wb = window.getBounds();
+        CGRect sb = UIScreen.getMainScreen().getBounds();
+        double visW = Math.min(wb.getWidth(), sb.getWidth());
+        double visH = Math.min(wb.getHeight(), sb.getHeight());
+        if (visW <= 0) visW = wb.getWidth();
+        if (visH <= 0) visH = wb.getHeight();
+        if (visW <= 0 || visH <= 0) return;
+        double bw2 = Math.min(104, visW - 16);
+        double bh2 = 34;
+        copyButton.setTransform(CGAffineTransform.Identity());
+        copyButton.setFrame(new CGRect(
+                new CGPoint(Math.max(8, visW - bw2 - 8),
+                        Math.max(8, visH - bh2 - 8)),
+                new CGSize(bw2, bh2)));
+        copyButton.setHidden(false);
+        copyButton.setAlpha(1.0);
+        if (copyButton.getSuperview() != window)
+            window.addSubview(copyButton);
+        window.bringSubviewToFront(copyButton);
     }
 
     private void renderStageFailed(String stageName, Throwable th) {
@@ -715,10 +722,7 @@ public class Main extends UIApplicationDelegateAdapter {
                         : "drag to orbit\n");
         overlay.setText(text);
         // Keep small COPY LOGS visible/front-most after rotation.
-        if (glView != null) {
-            CGRect vb = glView.getBounds();
-            layoutOverlay(vb.getWidth(), vb.getHeight());
-        }
+        layoutOverlay();
         if (resultsView != null && resultsVersion != shownVersion) {
             shownVersion = resultsVersion;
             String snapshot;
@@ -855,7 +859,8 @@ public class Main extends UIApplicationDelegateAdapter {
                 copyButton.setTitle("COPIED!", UIControlState.Normal);
             }
         });
-        glView.addSubview(copyButton);
+        window.addSubview(copyButton);
+        layoutOverlay();
 
         // Bootstrap on a background thread: the GL chunk keeps orbiting
         // and each finished section appears as it lands. The update
