@@ -221,6 +221,18 @@ public final class DesktopMain {
                 throw new IllegalStateException(
                         "real screen last draw bound no texture: "
                                 + screenDiag);
+            // Round 31: FileChannel.open shim (DirectoryLock).
+            java.nio.file.Path lockPath = java.nio.file.Paths.get(
+                    System.getProperty("java.io.tmpdir"),
+                    "bakecraft-lock-test", "session.lock");
+            java.nio.channels.FileChannel ch =
+                    bakecraft.shim.FileChannels.open(lockPath,
+                    java.nio.file.StandardOpenOption.CREATE,
+                    java.nio.file.StandardOpenOption.WRITE);
+            java.nio.channels.FileLock lk = ch.tryLock();
+            out.println("desktop filechannel open lock=" + (lk != null));
+            if (lk == null) throw new IllegalStateException("filechannel lock null");
+            lk.release(); ch.close();
             // Round 16: XR has existing saves, tap takes
             // SelectWorld path desktop never exercised.
             Step7Sections.createDesktopTestSave();

@@ -107,6 +107,16 @@ public final class Step7Sections {
             int x1, int y1, int x2, int y2, int color) {
         titleGradientSuppressed++;
     }
+    public static void suppressTitleGradient(
+            com.mojang.blaze3d.vertex.PoseStack pose,
+            int x1, int y1, int x2, int y2, int c1, int c2) {
+        titleGradientSuppressed++;
+    }
+    public static void suppressTitleGradient(Object screen,
+            com.mojang.blaze3d.vertex.PoseStack pose,
+            int x1, int y1, int x2, int y2, int c1, int c2) {
+        titleGradientSuppressed++;
+    }
     public static void suppressTitleGradient(Object screen,
             com.mojang.blaze3d.vertex.PoseStack pose,
             int x1, int y1, int x2, int y2, int color) {

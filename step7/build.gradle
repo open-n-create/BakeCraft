@@ -916,6 +916,9 @@ class RewriteMethodVisitor extends MethodVisitor {
                 ['walk', 'list', 'lines', 'find'].contains(name)) {
             return ['bakecraft/shim/NioFiles', name, desc]
         }
+        if (owner == 'java/nio/channels/FileChannel' && name == 'open') {
+            return ['bakecraft/shim/FileChannels', 'open', desc]
+        }
         if (owner == 'java/util/Date' && name == 'from' &&
                 desc == '(Ljava/time/Instant;)Ljava/util/Date;') {
             return ['bakecraft/shim/time/Instants', 'dateFrom', desc]
@@ -966,8 +969,8 @@ class RewriteMethodVisitor extends MethodVisitor {
         // stop the opaque paint, so do not rely on blend here.
         if (className == 'net/minecraft/client/gui/screens/TitleScreen' &&
                 methodName == 'render' &&
-                name == 'fill' &&
-                desc == '(Lcom/mojang/blaze3d/vertex/PoseStack;IIIII)V') {
+                (name == 'fill' || name == 'fillGradient') &&
+                (desc == '(Lcom/mojang/blaze3d/vertex/PoseStack;IIIII)V' || desc == '(Lcom/mojang/blaze3d/vertex/PoseStack;IIIIII)V')) {
             if (opcode == Opcodes.INVOKESTATIC) {
                 super.visitMethodInsn(Opcodes.INVOKESTATIC,
                     'local/bakecraft/step7/Step7Sections',
