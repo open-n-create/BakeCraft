@@ -38,6 +38,7 @@ import net.minecraft.server.packs.VanillaPackResources;
 import net.minecraft.server.packs.resources.PreparableReloadListener;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.util.profiling.ProfilerFiller;
 import net.minecraft.server.packs.resources.SimpleReloadableResourceManager;
 
 import org.lwjgl.glfw.GLFW;
@@ -441,6 +442,8 @@ public final class Step7Sections {
         public CompletableFuture<Void> reload(
                 final PreparationBarrier barrier,
                 ResourceManager rm,
+                ProfilerFiller preparationsProfiler,
+                ProfilerFiller reloadProfiler,
                 Executor preparationsExecutor,
                 final Executor reloadExecutor) {
             final long t0 = System.currentTimeMillis();
@@ -475,7 +478,8 @@ public final class Step7Sections {
                 }
             };
             CompletableFuture<Void> f = delegate.reload(
-                    wrappedBarrier, rm, preparationsExecutor,
+                    wrappedBarrier, rm, preparationsProfiler,
+                    reloadProfiler, preparationsExecutor,
                     wrappedApply);
             return f.whenComplete((v, th) -> {
                 if (th != null) plog("FAIL listener " + name + "\n"
