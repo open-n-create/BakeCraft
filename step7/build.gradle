@@ -623,6 +623,14 @@ class ShimRemapper extends Remapper {
 class RewriteMethodVisitor extends MethodVisitor {
     private final String className
     private final String methodName
+    // Round 33: ClassWriter(0) keeps original maxStack; the
+    // PriorityQueue rewrite pushes one extra slot.
+    private int extraStack = 0
+
+    @Override
+    void visitMaxs(int maxStack, int maxLocals) {
+        super.visitMaxs(maxStack + extraStack, maxLocals)
+    }
 
     RewriteMethodVisitor(MethodVisitor mv, String className) {
         this(mv, className, '')
@@ -1016,6 +1024,7 @@ class RewriteMethodVisitor extends MethodVisitor {
                 desc == '(Ljava/util/Comparator;)V' &&
                 ['java/util/PriorityQueue',
                  'java/util/concurrent/PriorityBlockingQueue'].contains(owner)) {
+            extraStack = Math.max(extraStack, 1)
             super.visitIntInsn(Opcodes.BIPUSH, 11)
             super.visitInsn(Opcodes.SWAP)
             super.visitMethodInsn(Opcodes.INVOKESPECIAL, owner, name,
