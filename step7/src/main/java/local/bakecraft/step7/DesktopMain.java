@@ -256,8 +256,9 @@ public final class DesktopMain {
             // that queue. TimerQueue is vanilla bytecode, so
             // it went through the rewrite; DesktopMain's own
             // classes do not.
-            Object timerQueue =
-                new net.minecraft.world.level.timers.TimerQueue<>();
+            Object timerQueue = Class.forName(
+                "net.minecraft.world.level.timers.TimerQueue")
+                .getDeclaredConstructor().newInstance();
             out.println("desktop timerqueue ok=" + (timerQueue != null));
             if (timerQueue == null)
                 throw new IllegalStateException("timerqueue null");
