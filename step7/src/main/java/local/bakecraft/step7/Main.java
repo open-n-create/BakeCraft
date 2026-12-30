@@ -379,7 +379,7 @@ public class Main extends UIApplicationDelegateAdapter {
         GLFW.glfwPollEvents();
         stage = "clear";
         GL11.glViewport(0, 0, w, h);
-        GL11.glClearColor(0.47f, 0.65f, 0.95f, 1f); // sky
+        GL11.glClearColor(0f, 0f, 0f, 1f); // launch straight into game: black until title
         GL11.glClear(GL11.GL_COLOR_BUFFER_BIT | GL11.GL_DEPTH_BUFFER_BIT);
         errClear = GL11.glGetError();
         if (program == 0) { stage = "no-program"; updateOverlay(); GLFW.glfwSwapBuffers(1L); return; }
@@ -469,7 +469,8 @@ public class Main extends UIApplicationDelegateAdapter {
                 resultsVersion++;
             }
         } else {
-            GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, vertexCount);
+            // Round 27: no floating-chunk test harness. Black
+            // until the real title screen is ready.
         }
         errDraw = GL11.glGetError();
         stage = "presented";
@@ -487,30 +488,14 @@ public class Main extends UIApplicationDelegateAdapter {
     }
 
     private void layoutOverlay(double bw, double bh) {
-        // Always visible, clamped inside actual view bounds
-        // whatever orientation the bounds report, front-most.
+        // Round 27: no overlay/log strips. Small COPY LOGS only,
+        // clamped inside actual view bounds, front-most.
         if (bw <= 0 || bh <= 0) return;
-        if (overlay != null) {
-            overlay.setFrame(new CGRect(new CGPoint(8, 8),
-                    new CGSize(Math.max(50, bw - 16), 120)));
-            overlay.setHidden(false);
-            overlay.setAlpha(1.0);
-            glView.bringSubviewToFront(overlay);
-        }
-        if (resultsView != null) {
-            double rh = Math.max(40, bh * 0.32 - 60);
-            resultsView.setFrame(new CGRect(
-                    new CGPoint(0, Math.max(0, bh - rh - 56)),
-                    new CGSize(bw, rh)));
-            resultsView.setHidden(false);
-            resultsView.setAlpha(1.0);
-            glView.bringSubviewToFront(resultsView);
-        }
         if (copyButton != null) {
             copyButton.setFrame(new CGRect(
-                    new CGPoint(Math.max(0, bw - 138),
-                            Math.max(0, bh - 56)),
-                    new CGSize(130, 48)));
+                    new CGPoint(Math.max(0, bw - 112),
+                            Math.max(0, bh - 42)),
+                    new CGSize(104, 34)));
             copyButton.setHidden(false);
             copyButton.setAlpha(1.0);
             glView.bringSubviewToFront(copyButton);
@@ -563,8 +548,7 @@ public class Main extends UIApplicationDelegateAdapter {
                                 + " taps=" + TitleSections.tapCount() + "\n"
                         : "drag to orbit\n");
         overlay.setText(text);
-        // Keep overlay/log/COPY LOGS visible and front-most even
-        // if rotation or a drawable change moved things around.
+        // Keep small COPY LOGS visible/front-most after rotation.
         if (glView != null) {
             CGRect vb = glView.getBounds();
             layoutOverlay(vb.getWidth(), vb.getHeight());
@@ -661,7 +645,7 @@ public class Main extends UIApplicationDelegateAdapter {
         overlay.setNumberOfLines(0);
         overlay.setFont(UIFont.getFont("Menlo-Bold", 12));
         overlay.setUserInteractionEnabled(false);
-        glView.addSubview(overlay);
+        // Round 27: overlay label kept for log header only, not shown.
 
         // Vanilla section results: scrollable, translucent, bottom
         // strip so the title logo/buttons (top ~40%) stay visible.
@@ -680,18 +664,18 @@ public class Main extends UIApplicationDelegateAdapter {
         // (SelectWorld bottom row) sit under this log strip.
         // COPY LOGS is the way to read the full log.
         resultsView.setUserInteractionEnabled(false);
-        glView.addSubview(resultsView);
+        // Round 27: results strip not shown; COPY LOGS carries the log.
 
         // COPY LOGS: screenshot-scrolling the overlay is painful
         // (Brandon, Step 6 first run). One tap puts the whole log -
         // overlay header + every section line + error - on the
         // pasteboard so it can be pasted straight into chat.
-        copyButton = new UIButton(new CGRect(new CGPoint(bounds.getWidth() - 138,
-                bounds.getHeight() - 96), new CGSize(130, 48)));
+        copyButton = new UIButton(new CGRect(new CGPoint(bounds.getWidth() - 112,
+                bounds.getHeight() - 42), new CGSize(104, 34)));
         copyButton.setTitle("COPY LOGS", UIControlState.Normal);
         copyButton.setTitleColor(UIColor.white(), UIControlState.Normal);
-        copyButton.setBackgroundColor(new UIColor(0, 0, 0, 0.65));
-        copyButton.getTitleLabel().setFont(UIFont.getFont("Menlo-Bold", 15));
+        copyButton.setBackgroundColor(new UIColor(0, 0, 0, 0.45));
+        copyButton.getTitleLabel().setFont(UIFont.getFont("Menlo-Bold", 11));
         copyButton.addOnTouchUpInsideListener(new UIControl.OnTouchUpInsideListener() {
             public void onTouchUpInside(UIControl control, UIEvent event) {
                 String snapshot;
