@@ -35,7 +35,9 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.PackResources;
 import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.VanillaPackResources;
+import net.minecraft.server.packs.resources.PreparableReloadListener;
 import net.minecraft.server.packs.resources.Resource;
+import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.server.packs.resources.SimpleReloadableResourceManager;
 
 import org.lwjgl.glfw.GLFW;
@@ -86,7 +88,7 @@ public final class Step7Sections {
 
     public static boolean minecraftReady() {
         return minecraft != null && minecraft.screen != null
-                && initDone && !initFailed;
+                && (initDone || fallbackReady);
     }
     public static boolean initSettled() { return initDone || initFailed; }
     public static int keptListenerCount() { return keptCount; }
@@ -407,6 +409,81 @@ public final class Step7Sections {
     private static volatile String initStage = "not-started";
     private static volatile boolean initDone;
     private static volatile boolean initFailed;
+    private static volatile boolean fallbackReady;
+    private static int wrappedCount;
+    private static final java.util.Set<String> prepareDone =
+            java.util.Collections.synchronizedSet(
+                    new java.util.HashSet<String>());
+
+    private static void plog(String s) {
+        if (progress != null) progress.line(s);
+    }
+
+    private static String listenerName(Object l) {
+        String s = l.getClass().getSimpleName();
+        return s == null || s.isEmpty() ? l.getClass().getName() : s;
+    }
+
+    // Round 13: XR kept=5/removed=14 correct, yet futureDone=false
+    // applyQueue=0 at 5s. Wrap each kept listener so COPY LOGS
+    // names which prepare stalls (font unicode decode is suspect
+    // on A12) instead of one opaque future.
+    private static final class LoggingListener
+            implements PreparableReloadListener {
+        private final PreparableReloadListener delegate;
+        private final String name;
+        LoggingListener(PreparableReloadListener d) {
+            delegate = d;
+            name = listenerName(d);
+        }
+        public CompletableFuture<Void> reload(
+                final PreparationBarrier barrier,
+                ResourceManager rm,
+                Executor preparationsExecutor,
+                final Executor reloadExecutor) {
+            final long t0 = System.currentTimeMillis();
+            plog("listener prepare start " + name
+                    + " thread=" + Thread.currentThread().getName()
+                    + "\n");
+            PreparationBarrier wrappedBarrier = new PreparationBarrier() {
+                public <T> CompletableFuture<T> wait(T result) {
+                    plog("listener prepare done " + name
+                            + " elapsedMs="
+                            + (System.currentTimeMillis() - t0)
+                            + " thread="
+                            + Thread.currentThread().getName() + "\n");
+                    prepareDone.add(name);
+                    return barrier.wait(result);
+                }
+            };
+            Executor wrappedApply = new Executor() {
+                public void execute(final Runnable r) {
+                    reloadExecutor.execute(new Runnable() {
+                        public void run() {
+                            plog("listener apply start " + name
+                                    + "\n");
+                            try { r.run(); } finally {
+                                plog("listener apply done " + name
+                                        + " elapsedMs="
+                                        + (System.currentTimeMillis()
+                                                - t0) + "\n");
+                            }
+                        }
+                    });
+                }
+            };
+            CompletableFuture<Void> f = delegate.reload(
+                    wrappedBarrier, rm, preparationsExecutor,
+                    wrappedApply);
+            return f.whenComplete((v, th) -> {
+                if (th != null) plog("FAIL listener " + name + "\n"
+                        + VanillaSections.trace(th));
+                else plog("listener reload complete " + name
+                        + " elapsedMs="
+                        + (System.currentTimeMillis() - t0) + "\n");
+            });
+        }
+    }
     private static CompletableFuture reloadFuture;
     private static final java.util.Queue<Runnable> applyQueue =
             new java.util.concurrent.ConcurrentLinkedQueue<Runnable>();
@@ -528,6 +605,19 @@ public final class Step7Sections {
                         removed++;
                     }
                 }
+                // Wrap kept listeners for per-listener logging.
+                for (int i = 0; i < listeners.size(); i++) {
+                    Object l = listeners.get(i);
+                    if (l instanceof PreparableReloadListener) {
+                        listeners.set(i, new LoggingListener(
+                                (PreparableReloadListener) l));
+                        wrappedCount++;
+                    }
+                }
+                plog("listener wrapped=" + wrappedCount
+                        + " processors="
+                        + Runtime.getRuntime().availableProcessors()
+                        + "\n");
             }
             keptDetail = kept.toString();
             keptCount = keptN;
@@ -550,21 +640,21 @@ public final class Step7Sections {
             List packs = new ArrayList();
             if (vanillaPack != null) packs.add(vanillaPack);
             packCount = packs.size();
-            Executor background = new Executor() {
-                public void execute(final Runnable r) {
-                    Thread t = new Thread(new Runnable() {
-                        public void run() {
-                            try { r.run(); } catch (Throwable th) {
-                                if (progress != null) progress.line(
-                                    "FAIL light-reload prepare thread\n"
-                                    + VanillaSections.trace(th));
-                            }
+            // Bounded named pool (was thread-per-task): XR-class
+            // threading, prepare tasks visible by thread name.
+            final java.util.concurrent.atomic.AtomicInteger seq =
+                    new java.util.concurrent.atomic.AtomicInteger();
+            Executor background = java.util.concurrent.Executors
+                    .newFixedThreadPool(4,
+                    new java.util.concurrent.ThreadFactory() {
+                        public Thread newThread(Runnable r) {
+                            Thread t = new Thread(r,
+                                    "bakecraft-prepare-"
+                                            + seq.incrementAndGet());
+                            t.setDaemon(true);
+                            return t;
                         }
-                    }, "bakecraft-light-reload");
-                    t.setDaemon(true);
-                    t.start();
-                }
-            };
+                    });
             Executor apply = new Executor() {
                 public void execute(Runnable r) { applyQueue.add(r); }
             };
@@ -590,10 +680,23 @@ public final class Step7Sections {
     private static void failInit(String why) {
         initFailed = true;
         initStage = "fallback:" + why;
+        // Round 13: fallback menu must be tappable, not a dead
+        // picture. Put real TitleScreen up guarded; taps then
+        // dispatch through the round-11 queued/guarded path.
+        try {
+            if (minecraft != null && minecraft.screen == null)
+                minecraft.setScreen(new TitleScreen());
+            fallbackReady = minecraft != null
+                    && minecraft.screen != null;
+        } catch (Throwable t) {
+            plog("FAIL fallback set-screen\n"
+                    + VanillaSections.trace(t));
+        }
         if (progress != null) progress.line(
                 "FAIL init watchdog " + why
-                + " - fallback title (panorama/labels) stays up, "
-                + "real screen disabled\n");
+                + " prepareDone=" + prepareDone
+                + " - fallback title tappable=" + fallbackReady
+                + " screen=" + screenName() + "\n");
     }
 
     /** Called every frame (Main) / loop (DesktopMain). Never joins. */
@@ -601,7 +704,7 @@ public final class Step7Sections {
         if (initDone || initFailed || minecraft == null) return;
         long now = System.currentTimeMillis();
         long elapsed = now - initStartMs;
-        if (elapsed > 60000L) {
+        if (elapsed > 30000L) {
             failInit("timeout stage=" + initStage
                     + " elapsedMs=" + elapsed
                     + " applyQueue=" + applyQueue.size()
@@ -616,7 +719,8 @@ public final class Step7Sections {
                     + " elapsedMs=" + elapsed
                     + " applyQueue=" + applyQueue.size()
                     + " futureDone=" + (reloadFuture != null
-                            && reloadFuture.isDone()) + "\n");
+                            && reloadFuture.isDone())
+                    + " prepareDone=" + prepareDone + "\n");
         }
         // Pump apply tasks on render thread (GL uploads live here),
         // bounded per frame so UI/COPY LOGS stay alive.
@@ -734,6 +838,9 @@ public final class Step7Sections {
             throw new IllegalStateException(lightReloadDetail);
         // Round 12: XR picked wrong list field (kept=[] removed=1)
         // while desktop kept 5/removed 14. Assert exact counts.
+        if (wrappedCount != 5)
+            throw new IllegalStateException(
+                    "listener wrapped=" + wrappedCount + " expect 5");
         if (keptCount != 5 || removedCount != 14)
             throw new IllegalStateException(
                     "listener pick kept=" + keptCount
