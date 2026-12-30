@@ -859,11 +859,13 @@ public final class Step7Sections {
                     // via Class.forName/invoke, so the builtin
                     // registry graph must be compile-time
                     // reachable (plus forceLink in robovm.xml).
-                    // 1.16.5 package is util.registry (core
-                    // move came in 1.17); compile error run 61.
-                    net.minecraft.util.registry.RegistryAccess
-                            access = net.minecraft.util.registry
-                                    .DynamicRegistries.builtin();
+                    // 1.16.5 Mojang: no DynamicRegistries class
+                    // (compile errors runs 61/62 both packages);
+                    // desktop reflection succeeded via
+                    // core.RegistryAccess.builtin().
+                    net.minecraft.core.RegistryAccess access =
+                            net.minecraft.core.RegistryAccess
+                                    .builtin();
                     net.minecraft.core.Registry poolReg =
                             access.registryOrThrow(
                                     net.minecraft.core.Registry
