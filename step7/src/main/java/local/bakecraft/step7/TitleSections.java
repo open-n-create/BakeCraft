@@ -320,4 +320,33 @@ public final class TitleSections {
         RenderSystem.disableBlend();
         RenderSystem.enableDepthTest();
     }
+
+    public static int logoTextureId() { return logoTex; }
+    public static int editionTextureId() { return editionTex; }
+
+    /**
+     * Round 19: proven logo/edition blit (fake-title path,
+     * XR round 10) drawn over the real TitleScreen, whose
+     * vanilla logo texture never appeared on XR (real-screen
+     * path first ran round 12: black bg, no logo, splash and
+     * buttons fine). Caller sets GUI ortho first.
+     */
+    public static void renderLogoOnly(int guiW, int guiH) {
+        PoseStack pose = new PoseStack();
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.color4f(1f, 1f, 1f, 1f);
+        RenderSystem.enableTexture();
+        if (logoTex != 0) {
+            RenderSystem.bindTexture(logoTex);
+            int logoX = guiW / 2 - 137;
+            GuiComponent.blit(pose, logoX, 30, 0f, 0f, 155, 44, 256, 256);
+            GuiComponent.blit(pose, logoX + 155, 30, 0f, 45f, 119, 44, 256, 256);
+        }
+        if (editionTex != 0) {
+            RenderSystem.bindTexture(editionTex);
+            GuiComponent.blit(pose, guiW / 2 - 64, 67, 0f, 0f, 128, 14, 128, 16);
+        }
+        RenderSystem.disableBlend();
+    }
 }

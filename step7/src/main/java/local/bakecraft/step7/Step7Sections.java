@@ -86,6 +86,8 @@ public final class Step7Sections {
     private static String lastScreenName = "";
     private static boolean screenTextureManagerRegistered;
     private static Object panoramaPatchedScreen;
+    private static boolean panoramaPatchOk;
+    private static boolean titleProbeLogged;
     private static long lastScreenTickMs;
 
     public static boolean minecraftReady() {
@@ -1374,17 +1376,16 @@ public final class Step7Sections {
                         @Override
                         public void render(float partial,
                                 float alpha) {
-                            int guiW = minecraft.getWindow()
-                                    .getGuiScaledWidth();
-                            int guiH = minecraft.getWindow()
-                                    .getGuiScaledHeight();
-                            renderPanorama(guiW, guiH,
-                                    System.currentTimeMillis()
-                                            / 1000.0);
-                            applyGuiOrtho();
+                            // Round 19: no-op. Proven cube is
+                            // drawn by renderScreen BEFORE the
+                            // real screen (fake-title order,
+                            // XR round 10); vanilla CubeMap
+                            // path paints black on XR and the
+                            // round-18 in-screen cube did too.
                         }
                     };
             found.set(minecraft.screen, patched);
+            panoramaPatchOk = true;
             panoramaPatchedScreen = minecraft.screen;
             if (progress != null) progress.line(
                     "panorama patched screen="
@@ -1493,12 +1494,50 @@ public final class Step7Sections {
         ensureTitlePanorama();
         int guiW = minecraft.getWindow().getGuiScaledWidth();
         int guiH = minecraft.getWindow().getGuiScaledHeight();
+        boolean titleScreen =
+                minecraft.screen instanceof TitleScreen;
+        if (titleScreen) {
+            // Round 19: fake-title order that was XR-proven
+            // round 10 (init still waiting then, so Main drew
+            // cube+logo+text; real TitleScreen from round 12
+            // lost panorama AND logo, splash/buttons fine).
+            renderPanorama(guiW, guiH, seconds);
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
+            GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
+        }
         applyGuiOrtho();
         double scale = minecraft.getWindow().getGuiScale();
         int mouseX = scale > 0 ? (int) (GLFW.cursorX() / scale) : 0;
         int mouseY = scale > 0 ? (int) (GLFW.cursorY() / scale) : 0;
         PoseStack pose = new PoseStack();
         minecraft.screen.render(pose, mouseX, mouseY, 1.0f);
+        if (titleScreen) {
+            applyGuiOrtho();
+            TitleSections.renderLogoOnly(guiW, guiH);
+            if (!titleProbeLogged && progress != null) {
+                titleProbeLogged = true;
+                AbstractTexture clientLogo = minecraft
+                        .getTextureManager().getTexture(
+                                new ResourceLocation("minecraft",
+                                        "textures/gui/title"
+                                                + "/minecraft.png"));
+                progress.line("title probe patchOk="
+                        + panoramaPatchOk
+                        + " cubeTex=" + panoramaTex[0] + ","
+                        + panoramaTex[1] + "," + panoramaTex[2]
+                        + "," + panoramaTex[3] + ","
+                        + panoramaTex[4] + "," + panoramaTex[5]
+                        + " ready=" + panoramaReady
+                        + " logoTex=" + TitleSections.logoTextureId()
+                        + " editionTex="
+                        + TitleSections.editionTextureId()
+                        + " clientLogoId=" + (clientLogo == null
+                                ? "null" : "" + clientLogo.getId())
+                        + " ff=" + GL11.ffDiag()
+                        + " glErr=0x" + Integer.toHexString(
+                                GL11.glGetError()) + "\n");
+            }
+        }
         // LoadingOverlay only clears (onFinish + setOverlay
         // null) from its render once the reload future lands and
         // the fade completes; MouseHandler ignores screen clicks
