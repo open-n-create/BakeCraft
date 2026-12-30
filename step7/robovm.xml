@@ -1,5 +1,5 @@
 <config>
-  <executableName>BakeCraftStep7</executableName>
+  <executableName>BakeCraft</executableName>
   <mainClass>local.bakecraft.step7.Main</mainClass>
   <os>ios</os>
   <arch>arm64</arch>

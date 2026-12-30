@@ -48,17 +48,17 @@ jobs:
         run: |
           set -e
           ls step7/build/robovm
-          mkdir -p Payload/BakeCraftStep7.app
-          cp -R step7/build/robovm/. Payload/BakeCraftStep7.app/
-          ls -la Payload/BakeCraftStep7.app
-          file Payload/BakeCraftStep7.app/BakeCraftStep7
-          zip -qry BakeCraftStep7-unsigned.ipa Payload
-          shasum -a 256 BakeCraftStep7-unsigned.ipa | tee sha256.txt
+          mkdir -p Payload/BakeCraft.app
+          cp -R step7/build/robovm/. Payload/BakeCraft.app/
+          ls -la Payload/BakeCraft.app
+          file Payload/BakeCraft.app/BakeCraft
+          zip -qry BakeCraft-unsigned.ipa Payload
+          shasum -a 256 BakeCraft-unsigned.ipa | tee sha256.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: BakeCraftStep7-unsigned-ipa
+          name: BakeCraft-unsigned-ipa
           path: |
-            BakeCraftStep7-unsigned.ipa
+            BakeCraft-unsigned.ipa
             sha256.txt
             step7/build.log
       - if: failure()

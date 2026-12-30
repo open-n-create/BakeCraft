@@ -25,6 +25,8 @@ import org.robovm.apple.uikit.UIApplicationDelegateAdapter;
 import org.robovm.apple.uikit.UIApplicationLaunchOptions;
 import org.robovm.apple.uikit.UIColor;
 import org.robovm.apple.uikit.UIEvent;
+import org.robovm.apple.uikit.UIInterfaceOrientationMask;
+import org.robovm.apple.uikit.UIViewAutoresizing;
 import org.robovm.apple.uikit.UIFont;
 import org.robovm.apple.uikit.UILabel;
 import org.robovm.apple.uikit.UITextView;
@@ -157,6 +159,10 @@ public class Main extends UIApplicationDelegateAdapter {
     @CustomClass("ChunkViewController")
     public static class ChunkViewController extends GLKViewController {
         Main owner;
+        @Override public boolean shouldAutorotate() { return true; }
+        @Override public UIInterfaceOrientationMask getSupportedInterfaceOrientations() {
+            return UIInterfaceOrientationMask.Landscape;
+        }
     }
 
     // GLSL ES 3.00: the context is GLES3 and GL20.glShaderSource
@@ -286,7 +292,7 @@ public class Main extends UIApplicationDelegateAdapter {
         int w = (int) glView.getDrawableWidth();
         int h = (int) glView.getDrawableHeight();
         if (w <= 0 || h <= 0) {
-            overlay.setText("BakeCraft Step7 LWJGL-shim GLES no JIT\ndrawable size 0 (" + w + "x" + h + ") glReady=" + glReady
+            overlay.setText("BakeCraft LWJGL-shim GLES no JIT\ndrawable size 0 (" + w + "x" + h + ") glReady=" + glReady
                     + (error != null ? "\nERROR: " + error : "") + "\n");
             return;
         }
@@ -468,7 +474,7 @@ public class Main extends UIApplicationDelegateAdapter {
     }
 
     private void updateOverlay() {
-        String text = "BakeCraft Step7 LWJGL-shim GLES no JIT\n"
+        String text = "BakeCraft LWJGL-shim GLES no JIT\n"
                 + String.format("FPS %.0f  chunk 16x16  blocks %d  tris %d\n", fps, blockCount, vertexCount / 3)
                 + "init=" + Step7Sections.initStage() + "\n"
                 + "ticks=" + tickCount + " draws=" + drawCount + " stage=" + stage
@@ -508,7 +514,7 @@ public class Main extends UIApplicationDelegateAdapter {
             File docs = new File(System.getProperty("user.home"), "Documents");
             docs.mkdirs();
             FileWriter w = new FileWriter(new File(docs, "result.txt"));
-            w.write("BakeCraft Step7\n" + text);
+            w.write("BakeCraft\n" + text);
             w.close();
         } catch (Exception ignored) {}
     }
@@ -520,11 +526,14 @@ public class Main extends UIApplicationDelegateAdapter {
         GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MAJOR, 3);
         GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MINOR, 2);
         GLFW.glfwWindowHint(GLFW.GLFW_OPENGL_PROFILE, GLFW.GLFW_OPENGL_CORE_PROFILE);
-        long windowHandle = GLFW.glfwCreateWindow(1280, 720, "BakeCraft Step7", 0L, 0L);
+        long windowHandle = GLFW.glfwCreateWindow(1280, 720, "BakeCraft", 0L, 0L);
         GLFW.glfwMakeContextCurrent(windowHandle);
         GLFW.glfwSwapInterval(1);
 
-        CGRect bounds = UIScreen.getMainScreen().getBounds();
+        CGRect screenBounds = UIScreen.getMainScreen().getBounds();
+        double landW = Math.max(screenBounds.getWidth(), screenBounds.getHeight());
+        double landH = Math.min(screenBounds.getWidth(), screenBounds.getHeight());
+        CGRect bounds = new CGRect(new CGPoint(0, 0), new CGSize(landW, landH));
         window = new UIWindow(bounds);
         viewController = new ChunkViewController();
         viewController.owner = this;
@@ -537,6 +546,7 @@ public class Main extends UIApplicationDelegateAdapter {
         glView.setDrawableDepthFormat(GLKViewDrawableDepthFormat._24);
         glView.setContentScaleFactor(UIScreen.getMainScreen().getScale());
         glView.setMultipleTouchEnabled(false);
+        glView.setAutoresizingMask(UIViewAutoresizing.FlexibleWidth.add(UIViewAutoresizing.FlexibleHeight));
         // GLKViewController update delegate drives display() per frame.
         glView.setEnablesSetNeedsDisplay(false);
         glDelegate = new GLKViewDelegateAdapter() {
@@ -545,7 +555,7 @@ public class Main extends UIApplicationDelegateAdapter {
                 drawCount++;
                 if (!drawSeen) {
                     drawSeen = true;
-                    overlay.setText("BakeCraft Step7 LWJGL-shim GLES no JIT\ndraw callback fired, drawable "
+                    overlay.setText("BakeCraft LWJGL-shim GLES no JIT\ndraw callback fired, drawable "
                             + (int) view.getDrawableWidth() + "x" + (int) view.getDrawableHeight() + "\n");
                 }
                 try { render(); } catch (Throwable t) {
@@ -566,13 +576,14 @@ public class Main extends UIApplicationDelegateAdapter {
         glView.setDelegate(glDelegate);
         vc.setView(glView);
 
-        overlay = new UILabel(new CGRect(new CGPoint(8, 36), new CGSize(bounds.getWidth() - 16, 170)));
-        overlay.setText("BakeCraft Step7 LWJGL-shim GLES no JIT\nstarting...");
+        overlay = new UILabel(new CGRect(new CGPoint(8, 36), new CGSize(bounds.getWidth() - 16, 120)));
+        overlay.setText("BakeCraft LWJGL-shim GLES no JIT\nstarting...");
         overlay.setTextColor(UIColor.white());
         overlay.setTextAlignment(NSTextAlignment.Left);
         overlay.setNumberOfLines(0);
         overlay.setFont(UIFont.getFont("Menlo-Bold", 12));
         overlay.setUserInteractionEnabled(false);
+        overlay.setAutoresizingMask(UIViewAutoresizing.FlexibleWidth.add(UIViewAutoresizing.FlexibleBottomMargin));
         glView.addSubview(overlay);
 
         // Vanilla section results: scrollable, translucent, bottom
@@ -580,9 +591,9 @@ public class Main extends UIApplicationDelegateAdapter {
         // Round 2 put this over the top 45%, covering the logo and
         // buttons even if they had drawn.
         resultsView = new UITextView(new CGRect(
-                new CGPoint(0, bounds.getHeight() * 0.58),
-                new CGSize(bounds.getWidth(), bounds.getHeight() * 0.42 - 110)));
-        resultsView.setText("BakeCraft Step7: real vanilla 1.16.5 AOT\n"
+                new CGPoint(0, bounds.getHeight() * 0.68),
+                new CGSize(bounds.getWidth(), bounds.getHeight() * 0.32 - 60)));
+        resultsView.setText("BakeCraft: real vanilla 1.16.5 AOT\n"
                 + "running sections (bootstrap can take a bit)...\n");
         resultsView.setTextColor(UIColor.green());
         resultsView.setBackgroundColor(new UIColor(0, 0, 0, 0.55));
@@ -592,6 +603,7 @@ public class Main extends UIApplicationDelegateAdapter {
         // (SelectWorld bottom row) sit under this log strip.
         // COPY LOGS is the way to read the full log.
         resultsView.setUserInteractionEnabled(false);
+        resultsView.setAutoresizingMask(UIViewAutoresizing.FlexibleWidth.add(UIViewAutoresizing.FlexibleTopMargin));
         glView.addSubview(resultsView);
 
         // COPY LOGS: screenshot-scrolling the overlay is painful
@@ -608,7 +620,7 @@ public class Main extends UIApplicationDelegateAdapter {
             public void onTouchUpInside(UIControl control, UIEvent event) {
                 String snapshot;
                 synchronized (results) { snapshot = results.toString(); }
-                String log = "BakeCraft Step7 log\n"
+                String log = "BakeCraft log\n"
                         + (overlay != null ? overlay.getText() : "")
                         + "\n" + snapshot
                         + (error != null ? "\nERROR: " + error + "\n" : "");
@@ -617,6 +629,7 @@ public class Main extends UIApplicationDelegateAdapter {
                 copyButton.setTitle("COPIED!", UIControlState.Normal);
             }
         });
+        copyButton.setAutoresizingMask(UIViewAutoresizing.FlexibleLeftMargin.add(UIViewAutoresizing.FlexibleTopMargin));
         glView.addSubview(copyButton);
 
         // Bootstrap on a background thread: the GL chunk keeps orbiting
@@ -625,7 +638,7 @@ public class Main extends UIApplicationDelegateAdapter {
         Thread worker = new Thread(new Runnable() {
             public void run() {
                 synchronized (results) {
-                    results.append("BakeCraft Step7: real vanilla 1.16.5 classes, AOT\n")
+                    results.append("BakeCraft: real vanilla 1.16.5 classes, AOT\n")
                            .append("bootstrap + registries, then title path on render thread\n");
                 }
                 resultsVersion++;
@@ -661,7 +674,7 @@ public class Main extends UIApplicationDelegateAdapter {
                 tickCount++;
                 if (!tickSeen) {
                     tickSeen = true;
-                    overlay.setText("BakeCraft Step7 LWJGL-shim GLES no JIT\n"
+                    overlay.setText("BakeCraft LWJGL-shim GLES no JIT\n"
                             + "GLKViewController update ticking, presenting...\n");
                 }
                 glView.display();
@@ -670,7 +683,7 @@ public class Main extends UIApplicationDelegateAdapter {
         vc.setDelegate(updateDelegate);
         vc.setPreferredFramesPerSecond(60);
         vc.setPaused(false);
-        overlay.setText("BakeCraft Step7 LWJGL-shim GLES no JIT\nstarting... GLKViewController 60fps\n");
+        overlay.setText("BakeCraft LWJGL-shim GLES no JIT\nstarting... GLKViewController 60fps\n");
         glView.display();
         return true;
     }
