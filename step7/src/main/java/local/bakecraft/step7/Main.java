@@ -26,7 +26,6 @@ import org.robovm.apple.uikit.UIApplicationLaunchOptions;
 import org.robovm.apple.uikit.UIColor;
 import org.robovm.apple.uikit.UIEvent;
 import org.robovm.apple.uikit.UIInterfaceOrientationMask;
-import org.robovm.apple.uikit.UIViewAutoresizing;
 import org.robovm.apple.uikit.UIFont;
 import org.robovm.apple.uikit.UILabel;
 import org.robovm.apple.uikit.UITextView;
@@ -546,7 +545,6 @@ public class Main extends UIApplicationDelegateAdapter {
         glView.setDrawableDepthFormat(GLKViewDrawableDepthFormat._24);
         glView.setContentScaleFactor(UIScreen.getMainScreen().getScale());
         glView.setMultipleTouchEnabled(false);
-        glView.setAutoresizingMask(java.util.EnumSet.of(UIViewAutoresizing.FlexibleWidth, UIViewAutoresizing.FlexibleHeight));
         // GLKViewController update delegate drives display() per frame.
         glView.setEnablesSetNeedsDisplay(false);
         glDelegate = new GLKViewDelegateAdapter() {
@@ -583,7 +581,6 @@ public class Main extends UIApplicationDelegateAdapter {
         overlay.setNumberOfLines(0);
         overlay.setFont(UIFont.getFont("Menlo-Bold", 12));
         overlay.setUserInteractionEnabled(false);
-        overlay.setAutoresizingMask(java.util.EnumSet.of(UIViewAutoresizing.FlexibleWidth, UIViewAutoresizing.FlexibleBottomMargin));
         glView.addSubview(overlay);
 
         // Vanilla section results: scrollable, translucent, bottom
@@ -603,7 +600,6 @@ public class Main extends UIApplicationDelegateAdapter {
         // (SelectWorld bottom row) sit under this log strip.
         // COPY LOGS is the way to read the full log.
         resultsView.setUserInteractionEnabled(false);
-        resultsView.setAutoresizingMask(java.util.EnumSet.of(UIViewAutoresizing.FlexibleWidth, UIViewAutoresizing.FlexibleTopMargin));
         glView.addSubview(resultsView);
 
         // COPY LOGS: screenshot-scrolling the overlay is painful
@@ -629,7 +625,6 @@ public class Main extends UIApplicationDelegateAdapter {
                 copyButton.setTitle("COPIED!", UIControlState.Normal);
             }
         });
-        copyButton.setAutoresizingMask(java.util.EnumSet.of(UIViewAutoresizing.FlexibleLeftMargin, UIViewAutoresizing.FlexibleTopMargin));
         glView.addSubview(copyButton);
 
         // Bootstrap on a background thread: the GL chunk keeps orbiting
