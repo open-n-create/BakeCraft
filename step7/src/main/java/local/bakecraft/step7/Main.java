@@ -81,7 +81,6 @@ public class Main extends UIApplicationDelegateAdapter {
             new java.util.HashSet<String>();
     private boolean tickSeen, drawSeen;
     private int lastDrawableW, lastDrawableH;
-    private long landscapeWaitStartMs;
     private int tickCount, drawCount;
     private String stage = "launch";
     private int errClear, errDraw, errInit;
@@ -321,22 +320,11 @@ public class Main extends UIApplicationDelegateAdapter {
             }
             resultsVersion++;
             layoutOverlay(vb.getWidth(), vb.getHeight());
-            if (w < h) {
-                // Portrait drawable in a landscape app: the GL view
-                // frame was resized portrait by rotation. Force it
-                // back to landscape screen bounds; drawable follows.
-                CGRect sb = UIScreen.getMainScreen().getBounds();
-                double lw = Math.max(sb.getWidth(), sb.getHeight());
-                double lh = Math.min(sb.getWidth(), sb.getHeight());
-                glView.setFrame(new CGRect(new CGPoint(0, 0),
-                        new CGSize(lw, lh)));
-                synchronized (results) {
-                    results.append("dims portrait drawable, forced glView frame ")
-                           .append((int) lw).append("x").append((int) lh)
-                           .append("\n");
-                }
-                resultsVersion++;
-            }
+            // Round 26: do NOT force glView frame here. Round 25
+            // setFrame inside draw fought rotation, drawable
+            // oscillated, screen black, overlay/COPY LOGS gone.
+            // Round 24 startup (no frame forcing) rendered fine;
+            // window sync below fixes gui dims after rotation.
         }
         GLFW.attach(w, h);
         if (drawableChanged && titleDone) {
@@ -347,23 +335,12 @@ public class Main extends UIApplicationDelegateAdapter {
             resultsVersion++;
         }
         GL30.captureDefaultFramebuffer();
-        // Round 25: never create Window/Minecraft portrait. Round 24
-        // screenshot: GUI/panorama only left 828px of 1792 landscape
-        // because Window fb/gui were portrait 828x1792/414x896.
-        boolean landscapeReady = w > h;
-        if (sectionsDone && !titleDone && !landscapeReady) {
-            if (landscapeWaitStartMs == 0)
-                landscapeWaitStartMs = System.currentTimeMillis();
-            if (System.currentTimeMillis() - landscapeWaitStartMs > 8000) {
-                landscapeReady = true; // fallback, log shows portrait dims
-                synchronized (results) {
-                    results.append("dims landscape wait timeout, init anyway ")
-                           .append(w).append("x").append(h).append("\n");
-                }
-                resultsVersion++;
-            }
-        }
-        if (sectionsDone && !titleDone && landscapeReady) {
+        // Round 26: init immediately when sections done, exactly
+        // like round 24 working startup. No landscape gate: round
+        // 25 gate + frame forcing black-screened the XR with no
+        // overlay. If Window starts portrait, syncWindowSize on
+        // the later landscape drawable change re-syncs fb/gui.
+        if (sectionsDone && !titleDone) {
             titleDone = true;
             try {
                 TitleSections.runAll(new VanillaSections.Progress() {
@@ -510,17 +487,34 @@ public class Main extends UIApplicationDelegateAdapter {
     }
 
     private void layoutOverlay(double bw, double bh) {
-        if (overlay != null)
-            overlay.setFrame(new CGRect(new CGPoint(8, 36),
-                    new CGSize(bw - 16, 120)));
-        if (resultsView != null)
+        // Always visible, clamped inside actual view bounds
+        // whatever orientation the bounds report, front-most.
+        if (bw <= 0 || bh <= 0) return;
+        if (overlay != null) {
+            overlay.setFrame(new CGRect(new CGPoint(8, 8),
+                    new CGSize(Math.max(50, bw - 16), 120)));
+            overlay.setHidden(false);
+            overlay.setAlpha(1.0);
+            glView.bringSubviewToFront(overlay);
+        }
+        if (resultsView != null) {
+            double rh = Math.max(40, bh * 0.32 - 60);
             resultsView.setFrame(new CGRect(
-                    new CGPoint(0, bh * 0.68),
-                    new CGSize(bw, bh * 0.32 - 60)));
-        if (copyButton != null)
+                    new CGPoint(0, Math.max(0, bh - rh - 56)),
+                    new CGSize(bw, rh)));
+            resultsView.setHidden(false);
+            resultsView.setAlpha(1.0);
+            glView.bringSubviewToFront(resultsView);
+        }
+        if (copyButton != null) {
             copyButton.setFrame(new CGRect(
-                    new CGPoint(bw - 138, bh - 96),
+                    new CGPoint(Math.max(0, bw - 138),
+                            Math.max(0, bh - 56)),
                     new CGSize(130, 48)));
+            copyButton.setHidden(false);
+            copyButton.setAlpha(1.0);
+            glView.bringSubviewToFront(copyButton);
+        }
     }
 
     private void renderStageFailed(String stageName, Throwable th) {
@@ -569,6 +563,12 @@ public class Main extends UIApplicationDelegateAdapter {
                                 + " taps=" + TitleSections.tapCount() + "\n"
                         : "drag to orbit\n");
         overlay.setText(text);
+        // Keep overlay/log/COPY LOGS visible and front-most even
+        // if rotation or a drawable change moved things around.
+        if (glView != null) {
+            CGRect vb = glView.getBounds();
+            layoutOverlay(vb.getWidth(), vb.getHeight());
+        }
         if (resultsView != null && resultsVersion != shownVersion) {
             shownVersion = resultsVersion;
             String snapshot;
