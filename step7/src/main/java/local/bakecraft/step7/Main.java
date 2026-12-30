@@ -300,6 +300,14 @@ public class Main extends UIApplicationDelegateAdapter {
             updateOverlay();
         }
 
+        // Round 10: async light-reload init pumped per frame;
+        // never blocks render/main thread (round 9 hard freeze).
+        if (titleDone && !Step7Sections.initSettled()) {
+            try { Step7Sections.pumpInit(); } catch (Throwable th) {
+                renderStageFailed("pump-init", th);
+            }
+            resultsVersion++;
+        }
         // Minecraft-shaped frame: poll, clear, draw, swap
         GLFW.glfwPollEvents();
         stage = "clear";
@@ -443,6 +451,7 @@ public class Main extends UIApplicationDelegateAdapter {
     private void updateOverlay() {
         String text = "BakeCraft Step7 LWJGL-shim GLES no JIT\n"
                 + String.format("FPS %.0f  chunk 16x16  blocks %d  tris %d\n", fps, blockCount, vertexCount / 3)
+                + "init=" + Step7Sections.initStage() + "\n"
                 + "ticks=" + tickCount + " draws=" + drawCount + " stage=" + stage
                 + " ctx=" + contextCurrent + "\n"
                 + "glErr init=0x" + Integer.toHexString(errInit)

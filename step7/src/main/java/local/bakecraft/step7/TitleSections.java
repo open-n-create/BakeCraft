@@ -64,6 +64,7 @@ public final class TitleSections {
     public static boolean buttonPressed() { return buttonPressed; }
 
     private static void section(VanillaSections.Progress p, String name, Section s) {
+        p.line(">> " + name + " ...\n");
         long start = System.nanoTime();
         try {
             String out = s.run();

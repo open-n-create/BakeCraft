@@ -85,8 +85,11 @@ public final class Step7Sections {
     private static long lastScreenTickMs;
 
     public static boolean minecraftReady() {
-        return minecraft != null && minecraft.screen != null;
+        return minecraft != null && minecraft.screen != null
+                && initDone && !initFailed;
     }
+    public static boolean initSettled() { return initDone || initFailed; }
+    public static String initStage() { return initStage; }
     public static String screenName() {
         return minecraft == null || minecraft.screen == null ? "none"
                 : minecraft.screen.getClass().getSimpleName();
@@ -96,6 +99,7 @@ public final class Step7Sections {
     public static boolean fontReady() { return font != null; }
 
     private static void section(VanillaSections.Progress p, String name, Section s) {
+        p.line(">> " + name + " ...\n");
         long start = System.nanoTime();
         try {
             String out = s.run();
@@ -338,26 +342,18 @@ public final class Step7Sections {
                     }
                     mc.setOverlay(null);
                 }
-                out += " " + lightReload(mc);
-                // Real screen path, AFTER light reload so splash,
-                // panorama and buttons init against populated
-                // managers. Touches route through MouseHandler
-                // via GLFW.inject*, so Singleplayer opens the
-                // real CreateWorld/SelectWorld screen.
-                try {
-                    mc.setScreen(new TitleScreen());
-                } catch (Throwable t) {
-                    return out + " setScreen(TitleScreen) stopped at:\n"
-                            + VanillaSections.trace(t).trim();
-                }
-                lastScreenName = screenName();
+                // Round 9 XR: synchronous lightReload().join() on
+                // the render/main thread froze the whole app hard
+                // (no menu, COPY LOGS dead). Start it async now;
+                // Main pumps apply tasks + textures per frame with
+                // a watchdog, fallback title if it stalls.
+                savedOverlayState = overlayState;
+                out += " " + startLightReload(mc);
                 return out + " overlayState=" + overlayState
-                        + " screen=" + lastScreenName
                         + " gui=" + mc.getWindow().getGuiScaledWidth()
                         + "x" + mc.getWindow().getGuiScaledHeight()
                         + " scale=" + mc.getWindow().getGuiScale()
-                        + " overlay=" + (mc.getOverlay() == null ? "none"
-                                : mc.getOverlay().getClass().getSimpleName());
+                        + " initStage=" + initStage;
             }
         });
     }
@@ -401,13 +397,37 @@ public final class Step7Sections {
         return null;
     }
 
-    /**
-     * Light reload: keep only title-screen listeners on the
-     * client's resource manager, reload synchronously, preload
-     * title textures, and verify font/language actually populated
-     * (round 8 XR: tofu + black because none of this had run).
-     */
-    private static String lightReload(Minecraft mc) {
+    // ---- Async light-reload init (round 10) ----
+    // Round 9 blocked render/main thread in reload().join() and
+    // froze XR hard. Now: prepare on daemon threads, apply tasks
+    // queued and pumped per frame on render thread, textures one
+    // per frame, watchdog with named fallback to fallback title.
+    private static volatile String initStage = "not-started";
+    private static volatile boolean initDone;
+    private static volatile boolean initFailed;
+    private static CompletableFuture reloadFuture;
+    private static final java.util.Queue<Runnable> applyQueue =
+            new java.util.concurrent.ConcurrentLinkedQueue<Runnable>();
+    private static long initStartMs;
+    private static long lastWatchdogMs;
+    private static int texIndex;
+    private static String keptDetail = "";
+    private static int removedCount;
+    private static int packCount;
+    private static String savedOverlayState = "none";
+    private static final String[] TEX_PATHS = {
+        "textures/gui/widgets.png",
+        "textures/gui/title/minecraft.png",
+        "textures/gui/title/background/panorama_0.png",
+        "textures/gui/title/background/panorama_1.png",
+        "textures/gui/title/background/panorama_2.png",
+        "textures/gui/title/background/panorama_3.png",
+        "textures/gui/title/background/panorama_4.png",
+        "textures/gui/title/background/panorama_5.png",
+    };
+    private static final StringBuilder texDetail = new StringBuilder();
+
+    private static String startLightReload(Minecraft mc) {
         try {
             Object rm = mc.getResourceManager();
             List listeners = findListField(rm, "ReloadListener");
@@ -435,85 +455,184 @@ public final class Step7Sections {
                     }
                 }
             }
-            // Use our proven BakePack over the baked full assets.
-            // The client's own pack list (asset-index pack over an
-            // empty assets dir) cannot serve colormap/font files:
-            // desktop round 9 light reload died on grass.png.
+            keptDetail = kept.toString();
+            removedCount = removed;
             List packs = new ArrayList();
             if (vanillaPack != null) packs.add(vanillaPack);
-            ((SimpleReloadableResourceManager) rm).reload(
-                    DIRECT, DIRECT, packs,
+            packCount = packs.size();
+            Executor background = new Executor() {
+                public void execute(final Runnable r) {
+                    Thread t = new Thread(new Runnable() {
+                        public void run() {
+                            try { r.run(); } catch (Throwable th) {
+                                if (progress != null) progress.line(
+                                    "FAIL light-reload prepare thread\n"
+                                    + VanillaSections.trace(th));
+                            }
+                        }
+                    }, "bakecraft-light-reload");
+                    t.setDaemon(true);
+                    t.start();
+                }
+            };
+            Executor apply = new Executor() {
+                public void execute(Runnable r) { applyQueue.add(r); }
+            };
+            initStartMs = System.currentTimeMillis();
+            lastWatchdogMs = initStartMs;
+            initStage = "light-reload-wait";
+            reloadFuture = ((SimpleReloadableResourceManager) rm).reload(
+                    background, apply, packs,
                     CompletableFuture.completedFuture(
-                            net.minecraft.util.Unit.INSTANCE)).join();
-            // mc.font may snapshot empty providers from before the
-            // reload; if it still measures tofu-width, rebuild it
-            // from the client's FontManager.
+                            net.minecraft.util.Unit.INSTANCE));
+            lightReloadDetail = "lightReload started async kept=["
+                    + keptDetail + "] removed=" + removedCount;
+            return lightReloadDetail;
+        } catch (Throwable t) {
+            initFailed = true;
+            initStage = "light-reload-start-failed";
+            lightReloadDetail = "lightReload FAILED start\n"
+                    + VanillaSections.trace(t).trim();
+            return lightReloadDetail;
+        }
+    }
+
+    private static void failInit(String why) {
+        initFailed = true;
+        initStage = "fallback:" + why;
+        if (progress != null) progress.line(
+                "FAIL init watchdog " + why
+                + " - fallback title (panorama/labels) stays up, "
+                + "real screen disabled\n");
+    }
+
+    /** Called every frame (Main) / loop (DesktopMain). Never joins. */
+    public static void pumpInit() {
+        if (initDone || initFailed || minecraft == null) return;
+        long now = System.currentTimeMillis();
+        long elapsed = now - initStartMs;
+        if (elapsed > 60000L) {
+            failInit("timeout stage=" + initStage
+                    + " elapsedMs=" + elapsed
+                    + " applyQueue=" + applyQueue.size()
+                    + " futureDone=" + (reloadFuture != null
+                            && reloadFuture.isDone()));
+            return;
+        }
+        if (now - lastWatchdogMs >= 5000L) {
+            lastWatchdogMs = now;
+            if (progress != null) progress.line(
+                    "init waiting stage=" + initStage
+                    + " elapsedMs=" + elapsed
+                    + " applyQueue=" + applyQueue.size()
+                    + " futureDone=" + (reloadFuture != null
+                            && reloadFuture.isDone()) + "\n");
+        }
+        // Pump apply tasks on render thread (GL uploads live here),
+        // bounded per frame so UI/COPY LOGS stay alive.
+        for (int i = 0; i < 2; i++) {
+            Runnable r = applyQueue.poll();
+            if (r == null) break;
+            try { r.run(); } catch (Throwable t) {
+                if (progress != null) progress.line(
+                        "FAIL light-reload apply task\n"
+                        + VanillaSections.trace(t));
+                failInit("apply-task-threw");
+                return;
+            }
+        }
+        try {
+            for (int i = 0; i < 100 && minecraft.pollTask(); i++) {}
+        } catch (Throwable ignored) {}
+        if (reloadFuture == null || !reloadFuture.isDone()) return;
+        if (reloadFuture.isCompletedExceptionally()) {
+            try { reloadFuture.join(); } catch (Throwable t) {
+                if (progress != null) progress.line(
+                        "FAIL light-reload future\n"
+                        + VanillaSections.trace(t));
+            }
+            failInit("reload-future-exceptional");
+            return;
+        }
+        // Reload applied. Preload title textures one per frame.
+        if (texIndex < TEX_PATHS.length) {
+            initStage = "preload-texture " + TEX_PATHS[texIndex];
+            try {
+                ResourceLocation loc = new ResourceLocation(
+                        "minecraft", TEX_PATHS[texIndex]);
+                AbstractTexture t =
+                        minecraft.getTextureManager().getTexture(loc);
+                texDetail.append(TEX_PATHS[texIndex].substring(
+                        TEX_PATHS[texIndex].lastIndexOf('/') + 1))
+                        .append('=')
+                        .append(t == null ? "null" : "" + t.getId())
+                        .append(' ');
+                if (progress != null) progress.line(
+                        "init texture " + texDetail + "\n");
+            } catch (Throwable t) {
+                if (progress != null) progress.line(
+                        "FAIL preload texture " + TEX_PATHS[texIndex]
+                        + "\n" + VanillaSections.trace(t));
+                failInit("texture-preload-threw");
+                return;
+            }
+            texIndex++;
+            return;
+        }
+        // Font fix + detail + real screen, once.
+        initStage = "set-screen";
+        try {
             String fontFix = "kept";
-            if (mc.font.width("Singleplayer") < 10) {
-                Object fm = findFieldOfType(mc,
+            if (minecraft.font.width("Singleplayer") < 10) {
+                Object fm = findFieldOfType(minecraft,
                         "net.minecraft.client.gui.font.FontManager");
                 if (fm != null) {
                     Font fresh = ((FontManager) fm).createFont();
+                    java.lang.reflect.Field ff =
+                            Minecraft.class.getField("font");
+                    ff.setAccessible(true);
                     try {
-                        java.lang.reflect.Field ff =
-                                Minecraft.class.getField("font");
-                        ff.setAccessible(true);
-                        try {
-                            java.lang.reflect.Field mod =
-                                    java.lang.reflect.Field.class
-                                            .getDeclaredField("modifiers");
-                            mod.setAccessible(true);
-                            mod.setInt(ff, ff.getModifiers()
-                                    & ~java.lang.reflect.Modifier.FINAL);
-                        } catch (Throwable ignored) {}
-                        ff.set(mc, fresh);
-                        fontFix = "replaced";
-                    } catch (Throwable t) {
-                        fontFix = "replace-failed:" + t;
-                    }
+                        java.lang.reflect.Field mod =
+                                java.lang.reflect.Field.class
+                                        .getDeclaredField("modifiers");
+                        mod.setAccessible(true);
+                        mod.setInt(ff, ff.getModifiers()
+                                & ~java.lang.reflect.Modifier.FINAL);
+                    } catch (Throwable ignored) {}
+                    ff.set(minecraft, fresh);
+                    fontFix = "replaced";
                 } else {
                     fontFix = "no-fontmanager";
                 }
             }
-            // Preload title textures through the client's manager
-            // so uploads happen now, named, not silently black.
-            String[] texPaths = {
-                "textures/gui/widgets.png",
-                "textures/gui/title/minecraft.png",
-                "textures/gui/title/background/panorama_0.png",
-                "textures/gui/title/background/panorama_1.png",
-                "textures/gui/title/background/panorama_2.png",
-                "textures/gui/title/background/panorama_3.png",
-                "textures/gui/title/background/panorama_4.png",
-                "textures/gui/title/background/panorama_5.png",
-            };
-            StringBuilder tex = new StringBuilder();
-            for (String path : texPaths) {
-                ResourceLocation loc =
-                        new ResourceLocation("minecraft", path);
-                AbstractTexture t =
-                        mc.getTextureManager().getTexture(loc);
-                tex.append(path.substring(path.lastIndexOf('/') + 1))
-                        .append('=')
-                        .append(t == null ? "null" : "" + t.getId())
-                        .append(' ');
-            }
             String i18n = net.minecraft.client.resources.language.I18n
                     .get("menu.singleplayer");
-            lightReloadDetail = "lightReload kept=[" + kept + "] removed="
-                    + removed + " packs=" + packs.size()
-                    + " fontW=" + mc.font.width("Singleplayer")
+            lightReloadDetail = "lightReload kept=[" + keptDetail
+                    + "] removed=" + removedCount
+                    + " packs=" + packCount
+                    + " fontW=" + minecraft.font.width("Singleplayer")
                     + " fontFix=" + fontFix
                     + " i18nSingleplayer=\"" + i18n + "\""
-                    + " tex[" + tex + "]";
-            lightReloadDetail += " widgetsRes=" + ((SimpleReloadableResourceManager) rm)
-                    .hasResource(new ResourceLocation("minecraft",
-                            "textures/gui/widgets.png"));
-            return lightReloadDetail;
+                    + " tex[" + texDetail + "]"
+                    + " widgetsRes="
+                    + ((SimpleReloadableResourceManager)
+                            minecraft.getResourceManager()).hasResource(
+                            new ResourceLocation("minecraft",
+                                    "textures/gui/widgets.png"))
+                    + " elapsedMs=" + elapsed;
+            minecraft.setScreen(new TitleScreen());
+            lastScreenName = screenName();
+            initDone = true;
+            initStage = "done";
+            if (progress != null) progress.line(
+                    "step7 init done " + lightReloadDetail
+                    + " overlayState=" + savedOverlayState
+                    + " screen=" + lastScreenName + "\n");
         } catch (Throwable t) {
-            lightReloadDetail = "lightReload FAILED keptSoFar in log above\n"
-                    + VanillaSections.trace(t).trim();
-            return lightReloadDetail;
+            if (progress != null) progress.line(
+                    "FAIL init set-screen\n"
+                    + VanillaSections.trace(t));
+            failInit("set-screen-threw");
         }
     }
 

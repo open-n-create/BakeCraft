@@ -77,6 +77,7 @@ public final class VanillaSections {
     }
 
     private static void section(Progress out, String name, Section s) {
+        out.line(">> " + name + " ...\n");
         long t0 = System.nanoTime();
         try {
             String r = s.run();

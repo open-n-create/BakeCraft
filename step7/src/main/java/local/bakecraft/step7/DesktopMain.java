@@ -23,6 +23,25 @@ public final class DesktopMain {
         VanillaSections.runAll(progress);
         TitleSections.runAll(progress);
         Step7Sections.runAll(progress);
+        // Round 10 async init: pump like XR frames until settled.
+        try {
+            long deadline = System.currentTimeMillis() + 120000L;
+            while (!Step7Sections.initSettled()
+                    && System.currentTimeMillis() < deadline) {
+                Step7Sections.pumpInit();
+                Thread.sleep(16L);
+            }
+            out.println("desktop init settled stage="
+                    + Step7Sections.initStage());
+            if (!"done".equals(Step7Sections.initStage()))
+                throw new IllegalStateException(
+                        "async init did not complete stage="
+                        + Step7Sections.initStage());
+        } catch (Throwable t) {
+            out.println("FAIL desktop async init");
+            t.printStackTrace(out);
+            System.exit(1);
+        }
         // Stage prints: round 8 first CI run died silently after
         // CONSTRUCTED screen=TitleScreen with exit 1 and no trace;
         // name the stage instead of guessing.
