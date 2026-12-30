@@ -212,3 +212,5 @@ opens the real world-select screen (empty list, Create New
 World). World creation/join, sound and auth remain unproven.
 
 Round 12: listener list-field scoring (XR kept=[] removed=1 vs desktop kept=5 removed=14; field order differs under AOT). Run 53 desktop green, macOS build cancelled in queue; retrigger.
+
+Round 19: proven cube+logo around real TitleScreen (run 71 mac capacity-cancelled, retrigger).
