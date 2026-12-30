@@ -210,3 +210,5 @@ Expected on XR: readable Singleplayer/Multiplayer/Options +
 splash + version text on the real TitleScreen, tap Singleplayer
 opens the real world-select screen (empty list, Create New
 World). World creation/join, sound and auth remain unproven.
+
+Round 12: listener list-field scoring (XR kept=[] removed=1 vs desktop kept=5 removed=14; field order differs under AOT). Run 53 desktop green, macOS build cancelled in queue; retrigger.
