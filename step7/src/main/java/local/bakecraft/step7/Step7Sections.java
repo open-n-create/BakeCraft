@@ -887,7 +887,7 @@ public final class Step7Sections {
                         net.minecraft.data.worldgen
                                 .ProcessorLists.EMPTY,
                         net.minecraft.world.level.dimension
-                                .DimensionType.DEFAULT_OVERWORLD,
+                                .DimensionType.OVERWORLD_LOCATION,
                         net.minecraft.world.level.levelgen
                                 .NoiseGeneratorSettings.OVERWORLD
                     };

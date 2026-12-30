@@ -1550,7 +1550,7 @@ class MojangRemap {
                                 .parseText(new String(data, 'UTF-8'))
                         int before = json.providers.size()
                         json.providers = json.providers.findAll {
-                            it.type != 'unihex'
+                            it.type != 'legacy_unicode' && it.type != 'unihex'
                         }
                         data = groovy.json.JsonOutput
                                 .toJson(json).getBytes('UTF-8')
