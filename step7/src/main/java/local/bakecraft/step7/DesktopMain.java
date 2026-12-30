@@ -206,6 +206,27 @@ public final class DesktopMain {
             if (!rendered2 || draws2 < 3)
                 throw new IllegalStateException(
                         "post-tap screen drew too little draws=" + draws2);
+            // Round 21 Create World flow: heavy restore must
+            // start on CreateWorldScreen, proven widgets must
+            // be the client widgets texture, Create button
+            // present. Actual integrated-server create is
+            // XR-tap-proven only; desktop must not hang CI.
+            for (int i = 0; i < 20; i++) {
+                Step7Sections.renderScreen(1.0);
+                Thread.sleep(16L);
+            }
+            String probe = Step7Sections.desktopCreateFlowProbe();
+            out.println("desktop create-flow " + probe);
+            if ("CreateWorldScreen".equals(
+                    Step7Sections.screenName())) {
+                if (probe.contains("buttons=0"))
+                    throw new IllegalStateException(
+                            "no create buttons " + probe);
+                if (Step7Sections.heavyRestoreState()
+                        .equals("not-started"))
+                    throw new IllegalStateException(
+                            "heavy restore not started " + probe);
+            }
         } catch (Throwable t) {
             out.println("FAIL desktop real screen path");
             t.printStackTrace(out);

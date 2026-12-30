@@ -90,6 +90,16 @@ public final class Step7Sections {
     private static boolean titleProbeLogged;
     private static String cubeFfDiag = "none";
     private static long lastScreenTickMs;
+    // Round 21 Create World flow.
+    private static String heavyRestoreState = "not-started";
+    private static java.util.concurrent.CompletableFuture
+            heavyRestoreFuture;
+    private static final java.util.Queue<Runnable> heavyApplyQueue =
+            new java.util.concurrent.ConcurrentLinkedQueue<Runnable>();
+    private static long heavyRestoreStartMs;
+    public static String heavyRestoreState() {
+        return heavyRestoreState;
+    }
 
     public static boolean minecraftReady() {
         return minecraft != null && minecraft.screen != null
@@ -1137,6 +1147,11 @@ public final class Step7Sections {
                             new ResourceLocation("minecraft",
                                     "textures/gui/widgets.png"))
                     + " elapsedMs=" + elapsed;
+            // Round 21: proven textures were only registered
+            // on the fallback path, so normal init left client
+            // widgets/logo sampling black (button backgrounds
+            // invisible/black on XR rounds 19-20).
+            registerProvenTextures();
             minecraft.setScreen(new TitleScreen());
             lastScreenName = screenName();
             initDone = true;
@@ -1205,6 +1220,17 @@ public final class Step7Sections {
                                     .ResourceManager rm) {}
                     @Override
                     public int getId() { return glId; }
+                    // AbstractTexture.bind() binds its id FIELD
+                    // (-1 here), not getId(); without this the
+                    // proven registration still samples black.
+                    @Override
+                    public void bind() {
+                        org.lwjgl.opengl.GL13.glActiveTexture(
+                                GL11.GL_TEXTURE0);
+                        RenderSystem.bindTexture(glId);
+                    }
+                    @Override
+                    public void releaseId() {}
                 });
     }
 
@@ -1476,6 +1502,31 @@ public final class Step7Sections {
                 return;
             }
             found.setAccessible(true);
+            // Round 21: TitleScreen fade gradient paints over
+            // the proven cube drawn before screen.render (XR:
+            // panorama visible in fake title, black ~2s in
+            // once real screen takes over). Complete the fade
+            // instantly: set long timestamp fields old.
+            StringBuilder fadeFields = new StringBuilder();
+            for (Class c = minecraft.screen.getClass();
+                    c != null; c = c.getSuperclass()) {
+                for (java.lang.reflect.Field f
+                        : c.getDeclaredFields()) {
+                    if (f.getType() == long.class
+                            && !java.lang.reflect.Modifier
+                                    .isStatic(f.getModifiers())) {
+                        f.setAccessible(true);
+                        fadeFields.append(f.getName()).append('=')
+                                .append(f.getLong(minecraft.screen))
+                                .append(' ');
+                        f.setLong(minecraft.screen,
+                                System.currentTimeMillis()
+                                        - 60000L);
+                    }
+                }
+            }
+            if (progress != null) progress.line(
+                    "title fade fields " + fadeFields + "\n");
             net.minecraft.client.renderer.PanoramaRenderer patched =
                     new net.minecraft.client.renderer.PanoramaRenderer(
                             new net.minecraft.client.renderer.CubeMap(
@@ -1538,6 +1589,173 @@ public final class Step7Sections {
         RenderSystem.color4f(1f, 1f, 1f, 1f);
     }
 
+    private static long memFreeMb() {
+        Runtime r = Runtime.getRuntime();
+        return (r.maxMemory() - (r.totalMemory()
+                - r.freeMemory())) / (1024L * 1024L);
+    }
+    private static long memMaxMb() {
+        return Runtime.getRuntime().maxMemory()
+                / (1024L * 1024L);
+    }
+
+    /**
+     * Round 21: restore heavy reload listeners removed for
+     * light init (ModelManager, ItemRenderer,
+     * BlockRenderDispatcher, LevelRenderer, SearchRegistry,
+     * ParticleEngine, Painting/MobEffect textures,
+     * SoundManager, TextureManager...) before world load.
+     * Async prepare on bounded pool, apply pumped 2/frame in
+     * renderScreen so UI/COPY LOGS stay alive; never joins.
+     * Guarded: failure logs stage, Create tap still dispatches
+     * through the guarded input path.
+     */
+    public static void startHeavyRestore() {
+        if (!"not-started".equals(heavyRestoreState)) return;
+        try {
+            heavyRestoreState = "starting";
+            heavyRestoreStartMs = System.currentTimeMillis();
+            Object rm = minecraft.getResourceManager();
+            List listeners = findListenersList(rm);
+            if (listeners == null)
+                throw new IllegalStateException(
+                        "no listeners list");
+            int added = 0;
+            for (Object l : removedListeners) {
+                if (!listeners.contains(l)) {
+                    listeners.add(l);
+                    added++;
+                }
+            }
+            List packs = new ArrayList();
+            if (vanillaPack != null) packs.add(vanillaPack);
+            final java.util.concurrent.atomic.AtomicInteger seq =
+                    new java.util.concurrent.atomic.AtomicInteger();
+            Executor background = java.util.concurrent.Executors
+                    .newFixedThreadPool(2,
+                    new java.util.concurrent.ThreadFactory() {
+                        public Thread newThread(Runnable r) {
+                            Thread t = new Thread(r,
+                                    "bakecraft-heavy-"
+                                            + seq.incrementAndGet());
+                            t.setDaemon(true);
+                            return t;
+                        }
+                    });
+            Executor apply = new Executor() {
+                public void execute(Runnable r) {
+                    heavyApplyQueue.add(r);
+                }
+            };
+            heavyRestoreFuture =
+                    ((SimpleReloadableResourceManager) rm).reload(
+                            background, apply, packs,
+                            java.util.concurrent.CompletableFuture
+                                    .completedFuture(
+                                            net.minecraft.util.Unit
+                                                    .INSTANCE));
+            heavyRestoreState = "running added=" + added
+                    + " listeners=" + listeners.size();
+            if (progress != null) progress.line(
+                    "create-world stage=heavy-restore-start "
+                    + heavyRestoreState
+                    + " memFreeMB=" + memFreeMb()
+                    + " memMaxMB=" + memMaxMb() + "\n");
+        } catch (Throwable t) {
+            heavyRestoreState = "failed";
+            if (progress != null) progress.line(
+                    "FAIL create-world heavy-restore-start\n"
+                    + VanillaSections.trace(t));
+        }
+    }
+
+    private static void pumpHeavyRestore() {
+        if (heavyRestoreFuture == null) return;
+        for (int i = 0; i < 2; i++) {
+            Runnable r = heavyApplyQueue.poll();
+            if (r == null) break;
+            try { r.run(); } catch (Throwable t) {
+                heavyRestoreState = "failed-apply";
+                if (progress != null) progress.line(
+                        "FAIL create-world heavy-restore apply\n"
+                        + VanillaSections.trace(t));
+                heavyRestoreFuture = null;
+                return;
+            }
+        }
+        if (heavyRestoreFuture.isDone()) {
+            long ms = System.currentTimeMillis()
+                    - heavyRestoreStartMs;
+            if (heavyRestoreFuture
+                    .isCompletedExceptionally()) {
+                heavyRestoreState = "failed-future";
+                try { heavyRestoreFuture.join(); }
+                catch (Throwable t) {
+                    if (progress != null) progress.line(
+                            "FAIL create-world heavy-restore"
+                            + " future\n"
+                            + VanillaSections.trace(t));
+                }
+            } else {
+                heavyRestoreState = "done";
+                // Reload may replace client textures; proven
+                // widgets/logo must win again for buttons.
+                registerProvenTextures();
+                if (progress != null) progress.line(
+                        "create-world stage=heavy-restore-done"
+                        + " elapsedMs=" + ms
+                        + " memFreeMB=" + memFreeMb()
+                        + " memMaxMB=" + memMaxMb() + "\n");
+            }
+            heavyRestoreFuture = null;
+        }
+    }
+
+    /** Desktop: Create New World button present on screen. */
+    public static String desktopCreateFlowProbe() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("screen=").append(screenName())
+          .append(" heavyRestore=").append(heavyRestoreState);
+        try {
+            Object widgets = null;
+            for (Class c = minecraft.screen.getClass();
+                    c != null && widgets == null;
+                    c = c.getSuperclass()) {
+                for (java.lang.reflect.Field f
+                        : c.getDeclaredFields()) {
+                    f.setAccessible(true);
+                    Object v = f.get(minecraft.screen);
+                    if (v instanceof List
+                            && !((List) v).isEmpty()
+                            && ((List) v).get(0).getClass()
+                                    .getName().contains(
+                                            "Widget")) {
+                        widgets = v;
+                        break;
+                    }
+                }
+            }
+            int buttons = 0;
+            if (widgets instanceof List) {
+                for (Object w : (List) widgets) {
+                    if (w.getClass().getName()
+                            .contains("Button")) buttons++;
+                }
+            }
+            sb.append(" buttons=").append(buttons);
+            AbstractTexture wt = minecraft.getTextureManager()
+                    .getTexture(new ResourceLocation("minecraft",
+                            "textures/gui/widgets.png"));
+            sb.append(" widgetsId=")
+              .append(wt == null ? "null" : "" + wt.getId())
+              .append(" provenWidgets=")
+              .append(TitleSections.widgetsTextureId());
+        } catch (Throwable t) {
+            sb.append(" probeErr=").append(t);
+        }
+        return sb.toString();
+    }
+
     /**
      * Render the real current screen (TitleScreen, then wherever
      * taps take it) the way Minecraft's GUI pass does: ortho over
@@ -1561,6 +1779,15 @@ public final class Step7Sections {
         // crash). A throwing transition is logged with trace and
         // the title is restored instead of the app dying.
         String beforeInput = screenName();
+        Object beforeScreen = minecraft.screen;
+        if (GLFW.injectQueueSize() > 0
+                && "CreateWorldScreen".equals(beforeInput)
+                && progress != null) {
+            progress.line("create-world stage=dispatch"
+                    + " heavyRestore=" + heavyRestoreState
+                    + " memFreeMB=" + memFreeMb()
+                    + " memMaxMB=" + memMaxMb() + "\n");
+        }
         if (GLFW.injectQueueSize() > 0 && progress != null) {
             // Flushed to result.txt by Main's Progress impl BEFORE
             // dispatch: if this transition native-crashes, the last
@@ -1575,10 +1802,17 @@ public final class Step7Sections {
                     "FAIL screen-transition from=" + beforeInput
                     + " to=" + screenName() + "\n"
                     + VanillaSections.trace(injectFail));
-            try { minecraft.setScreen(new TitleScreen()); }
-            catch (Throwable t2) {
+            // Restore the screen the tap came from (Create
+            // World failure must not dump user to title).
+            try {
+                minecraft.setScreen(beforeScreen instanceof
+                        net.minecraft.client.gui.screens.Screen
+                        ? (net.minecraft.client.gui.screens.Screen)
+                                beforeScreen
+                        : new TitleScreen());
+            } catch (Throwable t2) {
                 if (progress != null) progress.line(
-                        "FAIL screen-transition restore-title\n"
+                        "FAIL screen-transition restore\n"
                         + VanillaSections.trace(t2));
             }
         }
@@ -1587,8 +1821,21 @@ public final class Step7Sections {
             lastScreenName = now;
             if (progress != null) {
                 progress.line("step7 screen -> " + now + "\n");
+                if ("CreateWorldScreen".equals(now)
+                        || now.contains("Level")
+                        || now.contains("Loading")) {
+                    progress.line("create-world stage=screen:"
+                            + now + " heavyRestore="
+                            + heavyRestoreState
+                            + " memFreeMB=" + memFreeMb()
+                            + " memMaxMB=" + memMaxMb() + "\n");
+                }
+            }
+            if ("CreateWorldScreen".equals(now)) {
+                startHeavyRestore();
             }
         }
+        pumpHeavyRestore();
         // Drain the client's own task queue like its run loop
         // does: resource-reload apply stages (and the
         // LoadingOverlay clear) are queued on Minecraft's
