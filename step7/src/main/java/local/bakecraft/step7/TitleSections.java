@@ -336,6 +336,11 @@ public final class TitleSections {
         PoseStack pose = new PoseStack();
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
+        // Round 22: force real blend (cache can no-op, see
+        // Step7Sections.renderPanorama).
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA,
+                GL11.GL_ONE_MINUS_SRC_ALPHA);
         RenderSystem.color4f(1f, 1f, 1f, 1f);
         RenderSystem.enableTexture();
         if (logoTex != 0) {

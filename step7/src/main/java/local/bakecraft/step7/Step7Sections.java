@@ -89,6 +89,8 @@ public final class Step7Sections {
     private static boolean panoramaPatchOk;
     private static boolean titleProbeLogged;
     private static String cubeFfDiag = "none";
+    private static String cubePixel = "none";
+    private static String screenPixel = "none";
     private static long lastScreenTickMs;
     // Round 21 Create World flow.
     private static String heavyRestoreState = "not-started";
@@ -1358,6 +1360,17 @@ public final class Step7Sections {
         // (font lightmap setup) sends binds elsewhere and the
         // cube samples a stale black texture.
         org.lwjgl.opengl.GL13.glActiveTexture(GL11.GL_TEXTURE0);
+        // Round 22: sync GlStateManager's cache too. Direct GL
+        // disables bypass the cache, so applyGuiOrtho's
+        // RenderSystem.enableBlend() later no-oped (cache thought
+        // blend still on) while real blend was off -- TitleScreen's
+        // translucent fade/gradient fill then painted OPAQUE black
+        // over the cube (XR rounds 12-21: panorama black after
+        // init-done, opaque buttons/text/logo fine, cube draw
+        // itself clean err=0). Fake title has no full-screen
+        // translucent fill, which is why round 10 looked fine.
+        RenderSystem.disableBlend();
+        RenderSystem.disableAlphaTest();
         GL11.glDisable(GL11.GL_BLEND);
         GL11.glDisable(GL11.GL_ALPHA_TEST);
         GL11.glDisable(GL11.GL_SCISSOR_TEST);
@@ -1375,9 +1388,11 @@ public final class Step7Sections {
         // Nearest face must win per pixel; Main clears depth again
         // before the title/text so GUI depth starts clean.
         RenderSystem.enableDepthTest();
+        GL11.glEnable(GL11.GL_DEPTH_TEST);
         GL11.glDepthFunc(GL11.GL_LEQUAL);
         GL11.glDepthMask(true);
         RenderSystem.disableCull();
+        GL11.glDisable(GL11.GL_CULL_FACE);
         RenderSystem.enableTexture();
         RenderSystem.color4f(1f, 1f, 1f, 1f);
         float spin = (float) (seconds * 2.0 % 360.0);
@@ -1586,7 +1601,32 @@ public final class Step7Sections {
         RenderSystem.disableCull();
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
+        // Round 22: force real GL blend on regardless of
+        // GlStateManager cache (see renderPanorama). A cached
+        // no-op here leaves TitleScreen's translucent gradient
+        // painting opaque black over the panorama cube.
+        GL11.glEnable(GL11.GL_BLEND);
+        GL11.glBlendFunc(GL11.GL_SRC_ALPHA,
+                GL11.GL_ONE_MINUS_SRC_ALPHA);
         RenderSystem.color4f(1f, 1f, 1f, 1f);
+    }
+
+    /** Pixel probe (GL origin bottom-left) for frame sequence. */
+    private static String pixelProbe() {
+        try {
+            int fbW = GLFW.getFramebufferWidth();
+            int fbH = GLFW.getFramebufferHeight();
+            java.nio.ByteBuffer buf =
+                    java.nio.ByteBuffer.allocate(4);
+            GL11.glReadPixels(Math.max(0, fbW / 8),
+                    Math.max(0, fbH / 2), 1, 1,
+                    GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buf);
+            return (buf.get(0) & 0xFF) + "," + (buf.get(1) & 0xFF)
+                    + "," + (buf.get(2) & 0xFF) + ","
+                    + (buf.get(3) & 0xFF);
+        } catch (Throwable t) {
+            return "err:" + t;
+        }
     }
 
     private static long memFreeMb() {
@@ -1864,16 +1904,24 @@ public final class Step7Sections {
                     + Integer.toHexString(GL11.glGetError());
             GL11.glDisable(GL11.GL_DEPTH_TEST);
             GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
+            if (!titleProbeLogged) cubePixel = pixelProbe();
         }
         applyGuiOrtho();
+        if (titleScreen) {
+            // Round 22: logo BEFORE the real screen so vanilla
+            // splash (drawn inside screen.render) paints over
+            // it; round 19-21 drew logo after and it covered
+            // the yellow splash text on XR.
+            TitleSections.renderLogoOnly(guiW, guiH);
+            applyGuiOrtho();
+        }
         double scale = minecraft.getWindow().getGuiScale();
         int mouseX = scale > 0 ? (int) (GLFW.cursorX() / scale) : 0;
         int mouseY = scale > 0 ? (int) (GLFW.cursorY() / scale) : 0;
         PoseStack pose = new PoseStack();
         minecraft.screen.render(pose, mouseX, mouseY, 1.0f);
         if (titleScreen) {
-            applyGuiOrtho();
-            TitleSections.renderLogoOnly(guiW, guiH);
+            if (!titleProbeLogged) screenPixel = pixelProbe();
             if (!titleProbeLogged && progress != null) {
                 titleProbeLogged = true;
                 AbstractTexture clientLogo = minecraft
@@ -1893,6 +1941,8 @@ public final class Step7Sections {
                         + TitleSections.editionTextureId()
                         + " clientLogoId=" + (clientLogo == null
                                 ? "null" : "" + clientLogo.getId())
+                        + " pxCube=" + cubePixel
+                        + " pxScreen=" + screenPixel
                         + " cubeFf=[" + cubeFfDiag + "]"
                         + " ff=" + GL11.ffDiag()
                         + " glErr=0x" + Integer.toHexString(

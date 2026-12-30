@@ -174,6 +174,16 @@ public final class GlNative {
         VM.setPointer(arr.getHandle(), ptr);
         return arr.getHandle();
     }
+    /** glReadPixels into a fresh byte[w*h*4] (bytesPtr copies in
+     *  only, so readback needs its own allocation to read out). */
+    public static byte[] readPixels(int x, int y, int w, int h) {
+        byte[] out = new byte[Math.max(4, w * h * 4)];
+        if (!available) return out;
+        BytePtr ptr = Struct.allocate(BytePtr.class, out.length);
+        glReadPixels(x, y, w, h, 0x1908, 0x1401, ptr.getHandle());
+        ptr.asByteBuffer(out.length).get(out);
+        return out;
+    }
     public static String readAsciiZ(long addr, int cap) {
         if (addr == 0) return "";
         StringBuilder sb = new StringBuilder();

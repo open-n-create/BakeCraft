@@ -345,9 +345,12 @@ public final class GL11 {
         return GlNative.readAsciiZ(GlNative.glGetStringPtr(name), 256);
     }
     public static void glReadPixels(int x, int y, int w, int h, int format, int type, ByteBuffer pixels) {
-        if (!GlNative.available) return;
-        byte[] data = new byte[w * h * 4];
-        GlNative.glReadPixels(x, y, w, h, format, type, GlNative.bytesPtr(data));
+        if (!GlNative.available || pixels == null) return;
+        // Round 22: actually return the pixels (probe readback was
+        // discarding them, so frame-sequence probes read zeros).
+        byte[] data = GlNative.readPixels(x, y, w, h);
+        ByteBuffer d = pixels.duplicate();
+        d.put(data, 0, Math.min(data.length, d.remaining()));
     }
 
     // ---- textures ----
