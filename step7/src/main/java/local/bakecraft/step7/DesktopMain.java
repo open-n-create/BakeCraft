@@ -270,6 +270,12 @@ public final class DesktopMain {
             out.println("step7 singleplayer tap -> " + after);
             out.println("desktop world-load async armed running="
                     + Step7Sections.worldLoadRunning());
+            out.println("desktop watchdog "
+                    + Step7Sections.watchdogState());
+            if (!Step7Sections.watchdogState()
+                    .contains("started=true"))
+                throw new IllegalStateException(
+                        "watchdog not started");
             // No worlds yet: vanilla skips straight to
             // CreateWorldScreen from Singleplayer.
             if (!"SelectWorldScreen".equals(after)

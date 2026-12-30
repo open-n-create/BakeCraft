@@ -732,6 +732,28 @@ public class Main extends UIApplicationDelegateAdapter {
         }
     }
 
+    // Round 36: watchdog thread dumps (main-thread stall
+    // evidence) live in Documents/watchdog.txt, appended by a
+    // daemon thread even while UIKit main is frozen. COPY
+    // LOGS appends the tail so the dump is retrievable on the
+    // next launch without file browsing.
+    private String watchdogTail() {
+        try {
+            File f = new File(new File(
+                    System.getProperty("user.home"), "Documents"),
+                    "watchdog.txt");
+            if (!f.exists()) return "";
+            byte[] all = java.nio.file.Files.readAllBytes(
+                    f.toPath());
+            int from = Math.max(0, all.length - 12000);
+            return "\n--- watchdog.txt tail ---\n"
+                    + new String(all, from, all.length - from,
+                            "UTF-8");
+        } catch (Exception e) {
+            return "\nwatchdog tail failed: " + e + "\n";
+        }
+    }
+
     // Round 11: persistent crash log. Every progress line is
     // flushed to Documents/result.txt immediately, so an instant
     // native close during a screen transition still leaves the
@@ -853,7 +875,8 @@ public class Main extends UIApplicationDelegateAdapter {
                 String log = "BakeCraft log\n"
                         + (overlay != null ? overlay.getText() : "")
                         + "\n" + snapshot
-                        + (error != null ? "\nERROR: " + error + "\n" : "");
+                        + (error != null ? "\nERROR: " + error + "\n" : "")
+                        + watchdogTail();
                 UIPasteboard.getGeneralPasteboard().setString(log);
                 writeResult(log);
                 copyButton.setTitle("COPIED!", UIControlState.Normal);

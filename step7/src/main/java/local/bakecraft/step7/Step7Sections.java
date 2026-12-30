@@ -150,6 +150,169 @@ public final class Step7Sections {
     public static boolean worldLoadRunning() {
         return worldLoadRunning;
     }
+    public static String watchdogState() {
+        return "started=" + watchdogStarted
+                + " stage=" + renderStage
+                + " heartbeatAgeMs="
+                + (System.currentTimeMillis()
+                        - renderHeartbeatMs);
+    }
+    // Round 36: XR Proceed flashed a bar then froze on the
+    // ConfirmScreen, COPY LOGS dead = UIKit main thread blocked
+    // inside a frame. Round 35 pumped heavy-restore apply tasks
+    // on main WHILE the world-load thread ran createLevel
+    // against the same resource/texture managers, and drained
+    // up to 1000 client tasks unbounded per frame. Fix:
+    // (1) serialize - heavy restore finishes (pumped on main,
+    // as in menus) BEFORE the world-load thread starts;
+    // (2) client-task pump is time-budgeted per frame;
+    // (3) invisible watchdog thread: render heartbeat + stage
+    // markers, and if main stalls >3s during/after world load
+    // it appends a full thread dump to Documents/watchdog.txt
+    // (own file, append mode - never contends with result.txt
+    // whole-file rewrites). COPY LOGS appends its tail.
+    // Brandon: vanilla loading only - no custom overlay/bar is
+    // drawn; the vanilla screen/overlay renders as usual while
+    // async dispatch + watchdog stay invisible.
+    private static volatile long renderHeartbeatMs;
+    private static volatile String renderStage = "boot";
+    private static volatile boolean worldLoadThreadStarted;
+    private static volatile long worldLoadDoneMs;
+    private static boolean watchdogStarted;
+    private static long lastSlowTaskLogMs;
+
+    private static void stage(String s) {
+        renderStage = s;
+        renderHeartbeatMs = System.currentTimeMillis();
+    }
+
+    private static java.io.File watchdogFile() {
+        java.io.File docs = new java.io.File(
+                System.getProperty("user.home"), "Documents");
+        docs.mkdirs();
+        return new java.io.File(docs, "watchdog.txt");
+    }
+
+    private static synchronized void watchdogAppend(String s) {
+        try {
+            java.io.FileWriter w = new java.io.FileWriter(
+                    watchdogFile(), true);
+            w.write(s);
+            w.close();
+        } catch (Throwable ignored) {}
+    }
+
+    private static void startWatchdog() {
+        if (watchdogStarted) return;
+        watchdogStarted = true;
+        Thread t = new Thread(new Runnable() {
+            public void run() {
+                long lastDumpMs = 0;
+                long lastBeatLogMs = 0;
+                while (true) {
+                    try { Thread.sleep(1000L); }
+                    catch (InterruptedException e) { return; }
+                    long now = System.currentTimeMillis();
+                    boolean inWindow = worldLoadRunning
+                            || (worldLoadDoneMs > 0
+                                    && now - worldLoadDoneMs
+                                            < 120000L);
+                    if (!inWindow) continue;
+                    long stale = now - renderHeartbeatMs;
+                    if (stale > 3000L
+                            && now - lastDumpMs >= 10000L) {
+                        lastDumpMs = now;
+                        StringBuilder sb = new StringBuilder();
+                        sb.append("watchdog STALL at ")
+                          .append(now)
+                          .append(" heartbeatStaleMs=")
+                          .append(stale)
+                          .append(" renderStage=")
+                          .append(renderStage)
+                          .append(" screen=")
+                          .append(screenName())
+                          .append(" heavy=")
+                          .append(heavyRestoreState)
+                          .append(" worldLoadRunning=")
+                          .append(worldLoadRunning)
+                          .append(" threadStarted=")
+                          .append(worldLoadThreadStarted)
+                          .append("\n");
+                        try {
+                            java.util.Map<Thread,
+                                    StackTraceElement[]> all =
+                                    Thread.getAllStackTraces();
+                            for (java.util.Map.Entry<Thread,
+                                    StackTraceElement[]> e
+                                    : all.entrySet()) {
+                                sb.append("thread ")
+                                  .append(e.getKey().getName())
+                                  .append(" state=")
+                                  .append(e.getKey().getState())
+                                  .append("\n");
+                                StackTraceElement[] st =
+                                        e.getValue();
+                                int cap = Math.min(st.length, 40);
+                                for (int i = 0; i < cap; i++)
+                                    sb.append("  at ")
+                                      .append(st[i])
+                                      .append("\n");
+                            }
+                        } catch (Throwable th) {
+                            sb.append("dump failed ")
+                              .append(th).append("\n");
+                        }
+                        watchdogAppend(sb.toString());
+                    } else if (stale <= 3000L
+                            && now - lastBeatLogMs >= 5000L) {
+                        lastBeatLogMs = now;
+                        watchdogAppend("watchdog beat at " + now
+                                + " stage=" + renderStage
+                                + " screen=" + screenName()
+                                + " heavy=" + heavyRestoreState
+                                + " running=" + worldLoadRunning
+                                + " threadStarted="
+                                + worldLoadThreadStarted + "\n");
+                    }
+                }
+            }
+        }, "bakecraft-watchdog");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** Time-budgeted client task pump: never drain an
+     *  unbounded queue on the UIKit main thread. A single
+     *  blocking task still blocks (vanilla semantics), but
+     *  the watchdog dump will name it via renderStage. */
+    private static void pumpClientTasks(long budgetMs,
+            String label) {
+        long start = System.currentTimeMillis();
+        int n = 0;
+        while (System.currentTimeMillis() - start < budgetMs) {
+            long t0 = System.currentTimeMillis();
+            boolean did;
+            try { did = minecraft.pollTask(); }
+            catch (Throwable t) {
+                if (progress != null) progress.line(
+                        "FAIL client-task " + label + "\n"
+                        + VanillaSections.trace(t));
+                return;
+            }
+            if (!did) break;
+            n++;
+            long dt = System.currentTimeMillis() - t0;
+            if (dt > 200L
+                    && t0 - lastSlowTaskLogMs > 5000L) {
+                lastSlowTaskLogMs = t0;
+                if (progress != null) progress.line(
+                        "world-load slow client-task label="
+                        + label + " ms=" + dt
+                        + " screen=" + screenName() + "\n");
+            }
+        }
+        if (n > 0) stage(label + "-tasks-" + n);
+    }
 
     /** Round 25: drawable changed (rotation to landscape);
      *  sync vanilla Window fb/gui + screen layout. */
@@ -1775,9 +1938,12 @@ public final class Step7Sections {
 
     private static void pumpHeavyRestore() {
         if (heavyRestoreFuture == null) return;
-        for (int i = 0; i < 2; i++) {
+        // Round 36: ONE apply task per frame max on main.
+        for (int i = 0; i < 1; i++) {
             Runnable r = heavyApplyQueue.poll();
             if (r == null) break;
+            stage("heavy-apply");
+            long t0 = System.currentTimeMillis();
             try { r.run(); } catch (Throwable t) {
                 heavyRestoreState = "failed-apply";
                 if (progress != null) progress.line(
@@ -1786,6 +1952,11 @@ public final class Step7Sections {
                 heavyRestoreFuture = null;
                 return;
             }
+            long dt = System.currentTimeMillis() - t0;
+            if (dt > 200L && progress != null) progress.line(
+                    "create-world heavy-apply slow ms=" + dt
+                    + " queue=" + heavyApplyQueue.size() + "\n");
+            stage("heavy-apply-done");
         }
         if (heavyRestoreFuture.isDone()) {
             long ms = System.currentTimeMillis()
@@ -1879,15 +2050,29 @@ public final class Step7Sections {
         return false;
     }
 
-    private static boolean renderWorldLoading() {
+    /**
+     * Round 36 invisible world-load coordinator. Brandon:
+     * vanilla loading only - NO custom overlay/bar drawn.
+     * This runs at the top of renderScreen, then the vanilla
+     * screen/overlay renders exactly as usual. It only:
+     * serializes heavy restore before dispatch, starts the
+     * world-load thread once, budgets client tasks, and logs
+     * watchdog stage lines (invisible, COPY LOGS/result.txt).
+     */
+    private static void serviceWorldLoad() {
         long nowMs = System.currentTimeMillis();
+        stage("world-load-service");
         if (worldLoadDone) {
             worldLoadRunning = false;
             worldLoadDone = false;
+            worldLoadDoneMs = nowMs;
             if (progress != null) progress.line(
                     "world-load stage=done from=" + worldLoadFrom
                     + " to=" + screenName() + " elapsedMs="
-                    + (nowMs - worldLoadStartMs) + "\n");
+                    + (nowMs - worldLoadStartMs)
+                    + " heavy=" + heavyRestoreState + "\n");
+            watchdogAppend("world-load done at " + nowMs
+                    + " to=" + screenName() + "\n");
             if (worldLoadFailure != null) {
                 if (progress != null) progress.line(
                         "FAIL world-load from=" + worldLoadFrom
@@ -1907,7 +2092,7 @@ public final class Step7Sections {
                             + VanillaSections.trace(t2));
                 }
             }
-            return false;
+            return;
         }
         if (nowMs - worldLoadWatchdogMs >= 5000L) {
             worldLoadWatchdogMs = nowMs;
@@ -1915,47 +2100,62 @@ public final class Step7Sections {
                     "world-load stage=waiting from=" + worldLoadFrom
                     + " screen=" + screenName() + " elapsedMs="
                     + (nowMs - worldLoadStartMs)
+                    + " heavy=" + heavyRestoreState
+                    + " threadStarted=" + worldLoadThreadStarted
                     + " memFreeMB=" + memFreeMb() + "\n");
         }
-        // Round 35: heavy-restore apply queue MUST keep pumping
-        // during world load (it only pumped in renderScreen,
-        // which loading bypasses; XR Proceed sat garbled/frozen
-        // with heavyRestore still running).
-        pumpHeavyRestore();
-        for (int i = 0; i < 1000 && minecraft.pollTask(); i++) {}
-        int guiW = minecraft.getWindow().getGuiScaledWidth();
-        int guiH = minecraft.getWindow().getGuiScaledHeight();
-        GL11.glClearColor(0.12f, 0.09f, 0.07f, 1.0f);
-        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT
-                | GL11.GL_DEPTH_BUFFER_BIT);
-        applyGuiOrtho();
-        // Round 35: CLIENT font, not Step7 font. Step7 font's
-        // glyph atlas lives in Step7's TextureManager, but
-        // RenderShards now resolves binds through the client's
-        // manager (heavy reload replaced its atlas) -> garbled
-        // loading text on XR. minecraft.font is the readable
-        // menu font.
-        Font drawFont = minecraft.font != null
-                ? minecraft.font : font;
-        if (drawFont != null) {
-            PoseStack pose = new PoseStack();
-            String msg = "Loading world...";
-            drawFont.drawShadow(pose, msg,
-                    (guiW - drawFont.width(msg)) / 2f,
-                    guiH / 2f - 10, 0xFFFFFF);
-            String sub = screenName() + " "
-                    + ((nowMs - worldLoadStartMs) / 1000) + "s"
-                    + " heavy=" + heavyRestoreState;
-            drawFont.drawShadow(pose, sub,
-                    (guiW - drawFont.width(sub)) / 2f,
-                    guiH / 2f + 4, 0xAAAAAA);
+        if (!worldLoadThreadStarted) {
+            // Serialize: heavy-restore apply (GL/texture work
+            // on main) must finish before createLevel runs on
+            // the world-load thread against the same managers.
+            // Round 35 ran both concurrently -> main froze.
+            if (heavyRestoreFuture != null
+                    && nowMs - worldLoadStartMs < 90000L) {
+                pumpHeavyRestore();
+                return;
+            }
+            if (heavyRestoreFuture != null
+                    && progress != null) progress.line(
+                    "world-load heavy-gate timeout, dispatching"
+                    + " anyway heavy=" + heavyRestoreState
+                    + "\n");
+            worldLoadThreadStarted = true;
+            if (progress != null) progress.line(
+                    "world-load stage=dispatch from="
+                    + worldLoadFrom + " heavy="
+                    + heavyRestoreState + " elapsedMs="
+                    + (nowMs - worldLoadStartMs) + "\n");
+            watchdogAppend("world-load dispatch at " + nowMs
+                    + " from=" + worldLoadFrom + " heavy="
+                    + heavyRestoreState + "\n");
+            Thread t = new Thread(new Runnable() {
+                public void run() {
+                    try {
+                        GLFW.drainInjected();
+                        worldLoadFailure =
+                                GLFW.takeInjectFailure();
+                    } catch (Throwable th) {
+                        worldLoadFailure = th;
+                    }
+                    worldLoadDone = true;
+                }
+            }, "bakecraft-world-load");
+            t.setDaemon(true);
+            t.start();
+            return;
         }
-        return true;
+        // World thread running: budgeted client tasks only.
+        // Heavy apply is NOT pumped concurrently anymore.
+        pumpClientTasks(6L, "world-load");
     }
 
     public static boolean renderScreen(double seconds) {
         if (!minecraftReady()) return false;
-        if (worldLoadRunning && renderWorldLoading()) return true;
+        stage("frame-start");
+        startWatchdog();
+        // Round 36: invisible coordinator only; vanilla screen
+        // below renders the loading UI (no custom overlay).
+        if (worldLoadRunning) serviceWorldLoad();
         if (!screenTextureManagerRegistered) {
             // RenderType shard texture binds must resolve in the
             // client's own TextureManager once its font/screen
@@ -1986,32 +2186,31 @@ public final class Step7Sections {
             progress.line(">> input dispatch screen=" + beforeInput
                     + " queued=" + GLFW.injectQueueSize() + "\n");
         }
-        if (GLFW.injectQueueSize() > 0
+        if (!worldLoadRunning && GLFW.injectQueueSize() > 0
                 && isWorldStartTap(beforeInput)) {
             worldLoadFrom = beforeInput;
             worldLoadBeforeScreen = beforeScreen;
             worldLoadFailure = null;
             worldLoadDone = false;
+            worldLoadThreadStarted = false;
             worldLoadRunning = true;
             worldLoadStartMs = System.currentTimeMillis();
-            worldLoadWatchdogMs = worldLoadStartMs - 5000L; // first waiting line immediate
+            worldLoadWatchdogMs = worldLoadStartMs - 5000L;
             if (progress != null) progress.line(
                     "world-load stage=start from=" + beforeInput
                     + " queued=" + GLFW.injectQueueSize()
                     + " press=" + java.util.Arrays.toString(
                             GLFW.peekInjectPress())
                     + " heavy=" + heavyRestoreState + "\n");
-            Thread t = new Thread(new Runnable() {
-                public void run() {
-                    GLFW.drainInjected();
-                    worldLoadFailure = GLFW.takeInjectFailure();
-                    worldLoadDone = true;
-                }
-            }, "bakecraft-world-load");
-            t.setDaemon(true);
-            t.start();
-            return renderWorldLoading();
+            watchdogAppend("world-load start at "
+                    + worldLoadStartMs + " from=" + beforeInput
+                    + " heavy=" + heavyRestoreState + "\n");
+            serviceWorldLoad();
         }
+        // While world load runs, queued input belongs to the
+        // world-load thread's drain (initial tap) - main must
+        // not dispatch touches into a half-loaded client.
+        if (!worldLoadRunning) {
         GLFW.drainInjected();
         Throwable injectFail = GLFW.takeInjectFailure();
         if (injectFail != null) {
@@ -2033,6 +2232,7 @@ public final class Step7Sections {
                         + VanillaSections.trace(t2));
             }
         }
+        }
         String now = screenName();
         if (!now.equals(lastScreenName)) {
             lastScreenName = now;
@@ -2052,7 +2252,7 @@ public final class Step7Sections {
                 startHeavyRestore();
             }
         }
-        pumpHeavyRestore();
+        if (!worldLoadRunning) pumpHeavyRestore();
         // Drain the client's own task queue like its run loop
         // does: resource-reload apply stages (and the
         // LoadingOverlay clear) are queued on Minecraft's
@@ -2060,11 +2260,13 @@ public final class Step7Sections {
         // an overlay is up. Without this the real TitleScreen
         // renders but Singleplayer taps do nothing (desktop
         // round 8: tap -> TitleScreen).
-        for (int i = 0; i < 1000 && minecraft.pollTask(); i++) {}
+        if (!worldLoadRunning) pumpClientTasks(8L, "frame");
         long nowMs = System.currentTimeMillis();
         if (nowMs - lastScreenTickMs >= 50L) {
             lastScreenTickMs = nowMs;
+            stage("screen-tick-" + screenName());
             minecraft.screen.tick();
+            stage("screen-tick-done");
         }
         ensureTitlePanorama();
         int guiW = minecraft.getWindow().getGuiScaledWidth();
@@ -2100,7 +2302,9 @@ public final class Step7Sections {
         int mouseX = scale > 0 ? (int) (GLFW.cursorX() / scale) : 0;
         int mouseY = scale > 0 ? (int) (GLFW.cursorY() / scale) : 0;
         PoseStack pose = new PoseStack();
+        stage("screen-render-" + screenName());
         minecraft.screen.render(pose, mouseX, mouseY, 1.0f);
+        stage("screen-render-done");
         if (titleScreen) {
             if (!titleProbeLogged) screenPixel = pixelProbe();
             if (!titleProbeLogged && progress != null) {
@@ -2137,7 +2341,9 @@ public final class Step7Sections {
         // the fade completes; MouseHandler ignores screen clicks
         // while it is up, so it must render every frame.
         if (minecraft.getOverlay() != null) {
+            stage("overlay-render");
             minecraft.getOverlay().render(pose, mouseX, mouseY, 1.0f);
+            stage("overlay-render-done");
         }
         RenderSystem.disableBlend();
         return true;
