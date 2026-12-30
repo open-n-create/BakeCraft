@@ -111,7 +111,7 @@ public final class VanillaSections {
                 net.minecraft.resources.ResourceKey entryKey =
                         (net.minecraft.resources.ResourceKey)
                                 entry.getKey();
-                if (target.containsKey(entryKey)) continue;
+                if (target.get(entryKey) != null) continue;
                 int id = source.getId(entry.getValue());
                 try {
                     target.registerMapping(id, entryKey,
