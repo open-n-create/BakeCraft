@@ -486,7 +486,6 @@ public final class Step7Sections {
                 "textures/gui/title/background/panorama_3.png",
                 "textures/gui/title/background/panorama_4.png",
                 "textures/gui/title/background/panorama_5.png",
-                "textures/gui/accessibility.png"
             };
             StringBuilder tex = new StringBuilder();
             for (String path : texPaths) {
@@ -537,8 +536,9 @@ public final class Step7Sections {
         String[] paths = {
             "textures/gui/widgets.png",
             "textures/gui/title/minecraft.png",
-            "textures/gui/title/background/panorama_0.png",
-            "textures/font/ascii.png"
+            "textures/gui/title/background/panorama_0.png"
+            // ascii.png is not a SimpleTexture: glyphs upload via
+            // FontManager atlases; fontW/i18n asserts cover it.
         };
         for (String path : paths) {
             ResourceLocation loc =
