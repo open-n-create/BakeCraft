@@ -964,6 +964,9 @@ class RewriteMethodVisitor extends MethodVisitor {
         // under fade-complete state instead of another XR
         // theory round. Blend-state fixes (round 22) did not
         // stop the opaque paint, so do not rely on blend here.
+        if (className != null && className.contains('TitleScreen')) {
+            println "TITLESCREEN CALL ${className}.${methodName} -> ${owner}.${name}${desc} op=${opcode}"
+        }
         if (className == 'net/minecraft/client/gui/screens/TitleScreen' &&
                 methodName == 'render' &&
                 name == 'fillGradient' &&
