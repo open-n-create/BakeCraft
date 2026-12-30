@@ -89,6 +89,8 @@ public final class Step7Sections {
                 && initDone && !initFailed;
     }
     public static boolean initSettled() { return initDone || initFailed; }
+    public static int keptListenerCount() { return keptCount; }
+    public static int removedListenerCount() { return removedCount; }
     public static String initStage() { return initStage; }
     public static String screenName() {
         return minecraft == null || minecraft.screen == null ? "none"
@@ -413,6 +415,7 @@ public final class Step7Sections {
     private static int texIndex;
     private static String keptDetail = "";
     private static int removedCount;
+    private static int keptCount;
     private static int packCount;
     private static String savedOverlayState = "none";
     private static final String[] TEX_PATHS = {
@@ -427,14 +430,84 @@ public final class Step7Sections {
     };
     private static final StringBuilder texDetail = new StringBuilder();
 
+    private static boolean isLightListener(String n) {
+        return n.contains("Language") || n.contains("Font")
+                || n.contains("Splash") || n.contains("GrassColor")
+                || n.contains("FoliageColor");
+    }
+
+    private static int listenerScore(Object o) {
+        if (o == null) return 0;
+        String n = o.getClass().getName();
+        int score = 0;
+        if (n.contains("ReloadListener")) score += 2;
+        if (isLightListener(n)) score += 2;
+        // Interface check: PreparableReloadListener etc.
+        for (Class c = o.getClass(); c != null; c = c.getSuperclass()) {
+            for (Class i : c.getInterfaces()) {
+                if (i.getName().contains("ReloadListener")) score += 3;
+            }
+            if (c.getName().contains("ReloadListener")) score += 2;
+        }
+        return score;
+    }
+
+    private static List findListenersList(Object rm) throws Exception {
+        List best = null;
+        int bestScore = -1;
+        StringBuilder dump = new StringBuilder();
+        for (Class c = rm.getClass(); c != null
+                && !c.getName().equals("java.lang.Object");
+                c = c.getSuperclass()) {
+            for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(
+                        f.getModifiers())) continue;
+                f.setAccessible(true);
+                Object v = f.get(rm);
+                if (!(v instanceof List)) continue;
+                List list = (List) v;
+                int score = 0;
+                StringBuilder elems = new StringBuilder();
+                for (Object o : list) {
+                    score += listenerScore(o);
+                    if (elems.length() < 400) {
+                        elems.append(o == null ? "null"
+                            : o.getClass().getSimpleName())
+                            .append(',');
+                    }
+                }
+                dump.append("listener-field ")
+                    .append(c.getSimpleName()).append('.')
+                    .append(f.getName())
+                    .append(" size=").append(list.size())
+                    .append(" score=").append(score)
+                    .append(" [").append(elems).append("]\n");
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = list;
+                }
+            }
+        }
+        if (progress != null) progress.line(dump.toString());
+        return bestScore > 0 ? best : null;
+    }
+
     private static String startLightReload(Minecraft mc) {
         try {
             Object rm = mc.getResourceManager();
-            List listeners = findListField(rm, "ReloadListener");
-            if (listeners == null)
-                listeners = findListField(rm, "net.minecraft");
+            // Round 12 XR: kept=[] removed=1 vs desktop kept=5
+            // removed=14. findListField returned the FIRST list
+            // whose first element matched; getDeclaredFields()
+            // order differs under RoboVM AOT, so XR grabbed a
+            // 1-element list and the real 19 listeners ran the
+            // heavy reload untouched (future never done).
+            // Scan every list field (incl. superclasses), log
+            // them all, pick the one scoring most reload
+            // listeners. Never reload heavy on a bad pick.
+            List listeners = findListenersList(rm);
             StringBuilder kept = new StringBuilder();
             int removed = 0;
+            int keptN = 0;
             if (listeners != null) {
                 java.util.Iterator it = listeners.iterator();
                 while (it.hasNext()) {
@@ -446,6 +519,7 @@ public final class Step7Sections {
                             || n.contains("GrassColor")
                             || n.contains("FoliageColor");
                     if (light) {
+                        keptN++;
                         kept.append(l.getClass().getSimpleName())
                                 .append(',');
                     } else {
@@ -456,7 +530,23 @@ public final class Step7Sections {
                 }
             }
             keptDetail = kept.toString();
+            keptCount = keptN;
             removedCount = removed;
+            if (keptN < 4 || removed < 10) {
+                // Wrong list picked (or none): do NOT start a
+                // heavy reload that stalls XR. Fail named so
+                // watchdog fallback menu stays usable and the
+                // field dump above shows what XR actually has.
+                initFailed = true;
+                initStage = "fallback:listener-pick kept=" + keptN
+                        + " removed=" + removed;
+                lightReloadDetail = "lightReload FAILED listener-pick"
+                        + " kept=[" + keptDetail + "] keptN=" + keptN
+                        + " removed=" + removed;
+                if (progress != null) progress.line(
+                        "FAIL " + lightReloadDetail + "\n");
+                return lightReloadDetail;
+            }
             List packs = new ArrayList();
             if (vanillaPack != null) packs.add(vanillaPack);
             packCount = packs.size();
@@ -642,6 +732,14 @@ public final class Step7Sections {
             throw new IllegalStateException("no Minecraft instance");
         if (lightReloadDetail.contains("FAILED"))
             throw new IllegalStateException(lightReloadDetail);
+        // Round 12: XR picked wrong list field (kept=[] removed=1)
+        // while desktop kept 5/removed 14. Assert exact counts.
+        if (keptCount != 5 || removedCount != 14)
+            throw new IllegalStateException(
+                    "listener pick kept=" + keptCount
+                    + " removed=" + removedCount
+                    + " expect kept=5 removed=14 "
+                    + lightReloadDetail);
         int w = minecraft.font.width("Singleplayer");
         if (w < 10)
             throw new IllegalStateException(
