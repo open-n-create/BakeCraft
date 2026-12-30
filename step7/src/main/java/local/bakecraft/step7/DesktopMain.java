@@ -233,6 +233,22 @@ public final class DesktopMain {
             out.println("desktop filechannel open lock=" + (lk != null));
             if (lk == null) throw new IllegalStateException("filechannel lock null");
             lk.release(); ch.close();
+            // Round 32: Brigadier CommandSyntaxException super
+            // ctor (String,Throwable,ZZ) missing in RoboVM rt;
+            // rewritten to (String,Throwable). Exercise the
+            // exact XR path: Commands findAmbiguities ->
+            // SimpleCommandExceptionType.createWithContext.
+            com.mojang.brigadier.exceptions.CommandSyntaxException cse =
+                new com.mojang.brigadier.exceptions.SimpleCommandExceptionType(
+                    new com.mojang.brigadier.LiteralMessage("bake"))
+                    .createWithContext(
+                        new com.mojang.brigadier.StringReader("abc"));
+            out.println("desktop brigadier exception msg="
+                    + cse.getMessage());
+            if (cse.getMessage() == null
+                    || !cse.getMessage().contains("bake"))
+                throw new IllegalStateException(
+                        "brigadier exception broken: " + cse);
             // Round 16: XR has existing saves, tap takes
             // SelectWorld path desktop never exercised.
             Step7Sections.createDesktopTestSave();

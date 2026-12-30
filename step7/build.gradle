@@ -983,6 +983,23 @@ class RewriteMethodVisitor extends MethodVisitor {
             }
             return
         }
+        // Round 32: RoboVM rt Exception lacks the Java 7
+        // (String,Throwable,boolean,boolean) ctor. XR Create tap
+        // reached makeServerStem -> Commands -> Brigadier
+        // findAmbiguities -> CommandSyntaxException.<init> ->
+        // NoSuchMethodError Exception.<init>(...ZZ). Drop the
+        // enableSuppression/writableStackTrace flags (POP2) and
+        // call the (String,Throwable) ctor every rt has. Same
+        // for Throwable/RuntimeException/Error subclasses.
+        if (opcode == Opcodes.INVOKESPECIAL && name == '<init>' &&
+                desc == '(Ljava/lang/String;Ljava/lang/Throwable;ZZ)V' &&
+                ['java/lang/Throwable', 'java/lang/Exception',
+                 'java/lang/RuntimeException', 'java/lang/Error'].contains(owner)) {
+            super.visitInsn(Opcodes.POP2)
+            super.visitMethodInsn(Opcodes.INVOKESPECIAL, owner, name,
+                '(Ljava/lang/String;Ljava/lang/Throwable;)V', false)
+            return
+        }
         {
             List rw = rewrite(owner, name, desc)
             // Never rewrite a helper into itself: streamsupport Maps
@@ -1347,7 +1364,11 @@ class RefAudit extends ClassVisitor {
     }
     private void note(String owner, String name, String desc) {
         if (owner != null && (owner.startsWith('java/lang/invoke/') ||
-                owner.startsWith('java/nio/file/'))) {
+                owner.startsWith('java/nio/file/') ||
+                owner.startsWith('java/nio/channels/') ||
+                ['java/lang/Throwable', 'java/lang/Exception',
+                 'java/lang/RuntimeException', 'java/lang/Error',
+                 'java/util/Objects'].contains(owner))) {
             String key = owner + '.' + name + desc
             if (!refs.containsKey(key)) refs[key] = className
         }
