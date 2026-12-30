@@ -851,8 +851,16 @@ public final class Step7Sections {
                 // root=2782 tags=147 worldgen=0 on desktop).
                 // XR codec crash = builtin registry empty/stale.
                 try {
-                    Object access = net.minecraft.core
-                            .DynamicRegistries.builtin();
+                    Class dyn = null;
+                    for (String cn : new String[] {
+                            "net.minecraft.core.DynamicRegistries",
+                            "net.minecraft.util.registry.DynamicRegistries",
+                            "net.minecraft.core.RegistryAccess" }) {
+                        try { dyn = Class.forName(cn); break; }
+                        catch (Throwable ignored) {}
+                    }
+                    Object access = dyn.getMethod("builtin")
+                            .invoke(null);
                     java.lang.reflect.Method reg = access.getClass()
                             .getMethod("registryOrThrow",
                                     net.minecraft.resources
