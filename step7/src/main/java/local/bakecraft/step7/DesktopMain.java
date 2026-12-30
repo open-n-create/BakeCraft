@@ -174,6 +174,23 @@ public final class DesktopMain {
             if (!Step7Sections.panoramaPatched())
                 throw new IllegalStateException(
                         "title panorama not patched");
+            // Round 23: simulate XR fade-complete title frame.
+            // Cube draws, then TitleScreen.render must NOT paint
+            // its full-screen gradients over it (XR round 22:
+            // pxCube non-black, pxScreen=0,0,0,255). Desktop GL
+            // is a no-op so pixels cannot assert; the suppression
+            // counter is the boundary probe: two gradients per
+            // title frame must be redirected, every frame.
+            int grad1 = Step7Sections.titleGradientSuppressed();
+            Step7Sections.renderScreen(1.0);
+            int grad2 = Step7Sections.titleGradientSuppressed();
+            out.println("desktop title gradient suppressed "
+                    + grad1 + " -> " + grad2);
+            if (grad1 < 2 || grad2 - grad1 < 2)
+                throw new IllegalStateException(
+                        "title gradient not suppressed grad1="
+                        + grad1 + " grad2=" + grad2
+                        + " expect >=2 per title frame");
             if (!rendered || draws < 5)
                 throw new IllegalStateException(
                         "real screen drew too little draws=" + draws);

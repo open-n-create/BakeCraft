@@ -91,6 +91,29 @@ public final class Step7Sections {
     private static String cubeFfDiag = "none";
     private static String cubePixel = "none";
     private static String screenPixel = "none";
+    // Round 23: TitleScreen.render's two full-screen
+    // fillGradient calls paint over the proven cube drawn
+    // before screen.render (XR round 22 pixel probe:
+    // pxCube=100,4,0,255 cube drew, pxScreen=0,0,0,255
+    // after screen). Round 10 fake title had no gradient.
+    // RewriteVisitor redirects those calls here; counter
+    // proves suppression engaged (desktop assert + XR log).
+    private static int titleGradientSuppressed;
+    public static int titleGradientSuppressed() {
+        return titleGradientSuppressed;
+    }
+    public static void suppressTitleGradient(
+            com.mojang.blaze3d.vertex.PoseStack pose,
+            int x1, int y1, int x2, int y2,
+            int colorFrom, int colorTo) {
+        titleGradientSuppressed++;
+    }
+    public static void suppressTitleGradient(Object screen,
+            com.mojang.blaze3d.vertex.PoseStack pose,
+            int x1, int y1, int x2, int y2,
+            int colorFrom, int colorTo) {
+        titleGradientSuppressed++;
+    }
     private static long lastScreenTickMs;
     // Round 21 Create World flow.
     private static String heavyRestoreState = "not-started";
@@ -1943,6 +1966,8 @@ public final class Step7Sections {
                                 ? "null" : "" + clientLogo.getId())
                         + " pxCube=" + cubePixel
                         + " pxScreen=" + screenPixel
+                        + " gradSuppressed="
+                        + titleGradientSuppressed
                         + " cubeFf=[" + cubeFfDiag + "]"
                         + " ff=" + GL11.ffDiag()
                         + " glErr=0x" + Integer.toHexString(

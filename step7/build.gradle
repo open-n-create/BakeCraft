@@ -622,10 +622,17 @@ class ShimRemapper extends Remapper {
 
 class RewriteMethodVisitor extends MethodVisitor {
     private final String className
+    private final String methodName
 
     RewriteMethodVisitor(MethodVisitor mv, String className) {
+        this(mv, className, '')
+    }
+
+    RewriteMethodVisitor(MethodVisitor mv, String className,
+                         String methodName) {
         super(Opcodes.ASM9, mv)
         this.className = className
+        this.methodName = methodName
     }
 
     private static List rewrite(String owner, String name, String desc) {
@@ -946,6 +953,33 @@ class RewriteMethodVisitor extends MethodVisitor {
     @Override
     void visitMethodInsn(int opcode, String owner, String name, String desc,
                          boolean isInterface) {
+        // Round 23: TitleScreen.render paints two full-screen
+        // fillGradient quads after its (patched no-op) panorama
+        // call, covering the proven cube renderScreen draws
+        // before screen.render. XR round 22 pixel probe proved
+        // the order: pxCube=100,4,0,255 then pxScreen=0,0,0,255.
+        // Round 10 fake title had no gradient and panorama
+        // showed. Suppress the gradients at the source; helper
+        // counter lets desktop CI assert suppression engaged
+        // under fade-complete state instead of another XR
+        // theory round. Blend-state fixes (round 22) did not
+        // stop the opaque paint, so do not rely on blend here.
+        if (className == 'net/minecraft/client/gui/screens/TitleScreen' &&
+                methodName == 'render' &&
+                name == 'fillGradient' &&
+                desc == '(Lcom/mojang/blaze3d/vertex/PoseStack;IIIIII)V') {
+            if (opcode == Opcodes.INVOKESTATIC) {
+                super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                    'local/bakecraft/step7/Step7Sections',
+                    'suppressTitleGradient', desc, false)
+            } else {
+                super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                    'local/bakecraft/step7/Step7Sections',
+                    'suppressTitleGradient',
+                    '(Ljava/lang/Object;' + desc.substring(1), false)
+            }
+            return
+        }
         {
             List rw = rewrite(owner, name, desc)
             // Never rewrite a helper into itself: streamsupport Maps
@@ -1290,7 +1324,7 @@ class RewriteVisitor extends ClassVisitor {
                 }
             }
         }
-        return new RewriteMethodVisitor(mv, className)
+        return new RewriteMethodVisitor(mv, className, name)
     }
 }
 
