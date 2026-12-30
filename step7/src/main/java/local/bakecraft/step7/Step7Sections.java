@@ -859,9 +859,11 @@ public final class Step7Sections {
                     // via Class.forName/invoke, so the builtin
                     // registry graph must be compile-time
                     // reachable (plus forceLink in robovm.xml).
-                    net.minecraft.core.RegistryAccess access =
-                            net.minecraft.core.DynamicRegistries
-                                    .builtin();
+                    // 1.16.5 package is util.registry (core
+                    // move came in 1.17); compile error run 61.
+                    net.minecraft.util.registry.RegistryAccess
+                            access = net.minecraft.util.registry
+                                    .DynamicRegistries.builtin();
                     net.minecraft.core.Registry poolReg =
                             access.registryOrThrow(
                                     net.minecraft.core.Registry
@@ -872,9 +874,10 @@ public final class Step7Sections {
                             .append(poolSize);
                     if (!poolReg.entrySet().isEmpty())
                         probeLog.append(" poolSample=")
-                                .append(poolReg.entrySet()
-                                        .iterator().next()
-                                        .getKey().location());
+                                .append(((java.util.Map.Entry)
+                                        poolReg.entrySet()
+                                                .iterator().next())
+                                        .getKey());
                 } catch (Throwable t) {
                     Throwable cause = t;
                     while (cause instanceof
