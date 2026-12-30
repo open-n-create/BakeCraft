@@ -322,6 +322,7 @@ public final class TitleSections {
     }
 
     public static int logoTextureId() { return logoTex; }
+    public static int widgetsTextureId() { return widgetsTex; }
     public static int editionTextureId() { return editionTex; }
 
     /**

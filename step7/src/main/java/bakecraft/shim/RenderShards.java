@@ -45,6 +45,9 @@ public final class RenderShards {
 
     public static void setupTexture(ResourceLocation location,
                                     boolean blur, boolean mipmap) {
+        // FF shim samples unit 0 only.
+        org.lwjgl.opengl.GL13.glActiveTexture(
+                org.lwjgl.opengl.GL11.GL_TEXTURE0);
         RenderSystem.enableTexture();
         if (textureManager != null && location != null) {
             textureManager.bind(location);

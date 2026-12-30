@@ -1239,7 +1239,58 @@ class RewriteVisitor extends ClassVisitor {
             return null
         }
         MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions)
-        return mv == null ? null : new RewriteMethodVisitor(mv, className)
+        if (mv == null) return null
+        // Round 20: XR sync filled our holder (+79 biomes) but
+        // probe/SelectWorld read a holder with biome=0 (feature
+        // persisted). Vanilla creates holders we never see:
+        // RegistryAccess.builtin(), RegistryHolder.copy() and
+        // RegistryAccess.load() (CreateWorld copy+load). Sync
+        // every holder at the source: wrap those three methods
+        // so the returned/filled holder is synced from the
+        // direct BuiltinRegistries before any caller reads it.
+        boolean holderReturn =
+            (className == 'net/minecraft/core/RegistryAccess' &&
+             name == 'builtin' &&
+             desc == '()Lnet/minecraft/core/RegistryAccess$RegistryHolder;') ||
+            (className == 'net/minecraft/core/RegistryAccess$RegistryHolder' &&
+             name == 'copy' &&
+             desc == '()Lnet/minecraft/core/RegistryAccess$RegistryHolder;')
+        boolean holderLoad =
+            className == 'net/minecraft/core/RegistryAccess' &&
+            name == 'load' &&
+            desc.startsWith('(Lnet/minecraft/core/RegistryAccess$RegistryHolder;')
+        if (holderReturn || holderLoad) {
+            final boolean isLoad = holderLoad
+            final MethodVisitor inner = new RewriteMethodVisitor(mv, className)
+            return new MethodVisitor(Opcodes.ASM9, inner) {
+                @Override
+                void visitInsn(int opcode) {
+                    if (!isLoad && opcode == Opcodes.ARETURN) {
+                        super.visitInsn(Opcodes.DUP)
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                            'local/bakecraft/step7/VanillaSections',
+                            'syncBuiltinHolder',
+                            '(Lnet/minecraft/core/RegistryAccess$RegistryHolder;)Ljava/lang/String;',
+                            false)
+                        super.visitInsn(Opcodes.POP)
+                    } else if (isLoad && opcode == Opcodes.RETURN) {
+                        super.visitVarInsn(Opcodes.ALOAD, 0)
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                            'local/bakecraft/step7/VanillaSections',
+                            'syncBuiltinHolder',
+                            '(Lnet/minecraft/core/RegistryAccess$RegistryHolder;)Ljava/lang/String;',
+                            false)
+                        super.visitInsn(Opcodes.POP)
+                    }
+                    super.visitInsn(opcode)
+                }
+                @Override
+                void visitMaxs(int maxStack, int maxLocals) {
+                    super.visitMaxs(Math.max(maxStack, 3), maxLocals)
+                }
+            }
+        }
+        return new RewriteMethodVisitor(mv, className)
     }
 }
 

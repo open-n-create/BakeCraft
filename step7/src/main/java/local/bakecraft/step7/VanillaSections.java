@@ -70,11 +70,36 @@ public final class VanillaSections {
                 net.minecraft.core.RegistryAccess.builtin());
     }
 
+    private static boolean syncingHolder;
+
     @SuppressWarnings({"rawtypes", "unchecked"})
     public static String syncBuiltinHolder(
             net.minecraft.core.RegistryAccess.RegistryHolder
                     holder) {
+        // Round 20: RewriteVisitor patches RegistryAccess.builtin(),
+        // RegistryHolder.copy() and RegistryAccess.load() to sync
+        // the holder they return/fill, so EVERY holder vanilla
+        // creates (SelectWorld/CreateWorld copy+load included) is
+        // filled from the direct registries, not just the one
+        // holder our probe happened to hold. Guard against
+        // reentry: syncing touches BuiltinRegistries clinits,
+        // which may call builtin() again.
+        if (syncingHolder || holder == null) return "reentrant";
+        syncingHolder = true;
+        try {
+            return syncBuiltinHolderInner(holder);
+        } finally {
+            syncingHolder = false;
+        }
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static String syncBuiltinHolderInner(
+            net.minecraft.core.RegistryAccess.RegistryHolder
+                    holder) {
         Object[][] pairs = {
+            {"dimension_type", Registry.DIMENSION_TYPE_REGISTRY,
+                net.minecraft.data.BuiltinRegistries.DIMENSION_TYPE},
             {"biome", Registry.BIOME_REGISTRY,
                 net.minecraft.data.BuiltinRegistries.BIOME},
             {"configured_surface_builder",
@@ -109,25 +134,39 @@ public final class VanillaSections {
             Registry source = (Registry) pair[2];
             net.minecraft.core.WritableRegistry target =
                     holder.registryOrThrow(key);
+            // Also fill the meta-registry entry holder copies are
+            // made from, if it is a different object (round 19 XR:
+            // sync +79 then probe biome=0, feature persisted).
+            java.util.List targets = new java.util.ArrayList();
+            targets.add(target);
+            try {
+                Object meta = net.minecraft.data.BuiltinRegistries
+                        .REGISTRY.get(key);
+                if (meta != null && meta != target && meta != source)
+                    targets.add(meta);
+            } catch (Throwable ignored) {}
             int added = 0;
             int failed = 0;
-            for (Object e : source.entrySet()) {
+            for (Object targetObj : targets) {
+              net.minecraft.core.WritableRegistry tgt =
+                      (net.minecraft.core.WritableRegistry) targetObj;
+              for (Object e : source.entrySet()) {
                 java.util.Map.Entry entry =
                         (java.util.Map.Entry) e;
                 net.minecraft.resources.ResourceKey entryKey =
                         (net.minecraft.resources.ResourceKey)
                                 entry.getKey();
-                if (target.get(entryKey) != null) continue;
+                if (tgt.get(entryKey) != null) continue;
                 int id = source.getId(entry.getValue());
                 try {
-                    target.registerMapping(id, entryKey,
+                    tgt.registerMapping(id, entryKey,
                             entry.getValue(),
                             com.mojang.serialization.Lifecycle
                                     .stable());
                     added++;
                 } catch (Throwable t1) {
                     try {
-                        target.register(entryKey, entry.getValue(),
+                        tgt.register(entryKey, entry.getValue(),
                                 com.mojang.serialization.Lifecycle
                                         .stable());
                         added++;
@@ -135,6 +174,7 @@ public final class VanillaSections {
                         failed++;
                     }
                 }
+              }
             }
             if (sb.length() > 0) sb.append(' ');
             sb.append(name).append('=')

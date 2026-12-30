@@ -88,6 +88,7 @@ public final class Step7Sections {
     private static Object panoramaPatchedScreen;
     private static boolean panoramaPatchOk;
     private static boolean titleProbeLogged;
+    private static String cubeFfDiag = "none";
     private static long lastScreenTickMs;
 
     public static boolean minecraftReady() {
@@ -695,7 +696,8 @@ public final class Step7Sections {
         // dispatch through the round-11 queued/guarded path.
         try {
             if (minecraft != null && minecraft.screen == null)
-                minecraft.setScreen(new TitleScreen());
+                registerProvenTextures();
+            minecraft.setScreen(new TitleScreen());
             fallbackReady = minecraft != null
                     && minecraft.screen != null;
         } catch (Throwable t) {
@@ -939,6 +941,49 @@ public final class Step7Sections {
                             .RegistryHolder access =
                             net.minecraft.core.RegistryAccess
                                     .builtin();
+                    // Round 20 identity probe: sync target vs
+                    // probe/transition holder (XR biome=0 after
+                    // sync +79, feature persisted).
+                    try {
+                        Object biomeReg = access.registryOrThrow(
+                                net.minecraft.core.Registry
+                                        .BIOME_REGISTRY);
+                        net.minecraft.core.RegistryAccess
+                                .RegistryHolder copy =
+                                access.copy();
+                        probeLog.append(" idHolder=")
+                            .append(System.identityHashCode(access))
+                            .append(" idBiomeReg=")
+                            .append(System.identityHashCode(biomeReg))
+                            .append(" idDirectBiome=")
+                            .append(System.identityHashCode(
+                                net.minecraft.data.BuiltinRegistries
+                                        .BIOME))
+                            .append(" idCopy=")
+                            .append(System.identityHashCode(copy))
+                            .append(" copyBiome=")
+                            .append(copy.registryOrThrow(
+                                net.minecraft.core.Registry
+                                        .BIOME_REGISTRY)
+                                .entrySet().size())
+                            .append(" copySurface=")
+                            .append(copy.registryOrThrow(
+                                net.minecraft.core.Registry
+                                        .CONFIGURED_SURFACE_BUILDER_REGISTRY)
+                                .entrySet().size())
+                            .append(" copyCarver=")
+                            .append(copy.registryOrThrow(
+                                net.minecraft.core.Registry
+                                        .CONFIGURED_CARVER_REGISTRY)
+                                .entrySet().size())
+                            .append(" copyFeature=")
+                            .append(copy.registryOrThrow(
+                                net.minecraft.core.Registry
+                                        .CONFIGURED_FEATURE_REGISTRY)
+                                .entrySet().size());
+                    } catch (Throwable e) {
+                        probeLog.append(" identity=ERR:").append(e);
+                    }
                     // Probe every dynamic registry count.
                     Object[][] regs = {
                         {"biome", net.minecraft.core.Registry
@@ -1106,6 +1151,61 @@ public final class Step7Sections {
         }
     }
 
+    /**
+     * Round 20: client TextureManager widgets/logo/panorama
+     * textures sample black on XR (Options buttons black
+     * rectangles, title button backgrounds invisible, vanilla
+     * logo never showed), while the fake-title textures
+     * (TitleSections widgets/logo, Step7 panorama faces) are
+     * XR-proven. Register the proven GL ids into the client
+     * manager under the vanilla locations so AbstractWidget /
+     * TitleScreen binds land on textures that actually draw.
+     */
+    private static void registerProvenTextures() {
+        try {
+            net.minecraft.client.renderer.texture.TextureManager tm =
+                    minecraft.getTextureManager();
+            registerProven(tm, "textures/gui/widgets.png",
+                    TitleSections.widgetsTextureId());
+            registerProven(tm, "textures/gui/title/minecraft.png",
+                    TitleSections.logoTextureId());
+            registerProven(tm, "textures/gui/title/edition.png",
+                    TitleSections.editionTextureId());
+            for (int i = 0; i < 6; i++) {
+                registerProven(tm,
+                        "textures/gui/title/background/panorama_"
+                                + i + ".png", panoramaTex[i]);
+            }
+            if (progress != null) progress.line(
+                    "proven textures registered widgets="
+                    + TitleSections.widgetsTextureId()
+                    + " logo=" + TitleSections.logoTextureId()
+                    + " panorama=" + panoramaTex[0] + ".."
+                    + panoramaTex[5] + "\n");
+        } catch (Throwable t) {
+            if (progress != null) progress.line(
+                    "FAIL proven textures\n"
+                    + VanillaSections.trace(t));
+        }
+    }
+
+    private static void registerProven(
+            net.minecraft.client.renderer.texture.TextureManager tm,
+            String path, final int glId) {
+        if (glId <= 0) return;
+        ResourceLocation loc = new ResourceLocation("minecraft", path);
+        tm.register(loc,
+                new net.minecraft.client.renderer.texture
+                        .AbstractTexture() {
+                    @Override
+                    public void load(
+                            net.minecraft.server.packs.resources
+                                    .ResourceManager rm) {}
+                    @Override
+                    public int getId() { return glId; }
+                });
+    }
+
     /** Desktop assertion: what XR round 8 lacked must be present. */
     public static void assertRealScreenAssets() {
         if (minecraft == null)
@@ -1226,6 +1326,14 @@ public final class Step7Sections {
      */
     public static void renderPanorama(int guiW, int guiH, double seconds) {
         if (!panoramaReady) return;
+        // FF shim samples unit 0 only; a stale active unit
+        // (font lightmap setup) sends binds elsewhere and the
+        // cube samples a stale black texture.
+        org.lwjgl.opengl.GL13.glActiveTexture(GL11.GL_TEXTURE0);
+        GL11.glDisable(GL11.GL_BLEND);
+        GL11.glDisable(GL11.GL_ALPHA_TEST);
+        GL11.glDisable(GL11.GL_SCISSOR_TEST);
+        GL11.glColorMask(true, true, true, true);
         RenderSystem.matrixMode(GL11.GL_PROJECTION);
         RenderSystem.loadIdentity();
         double aspect = guiH == 0 ? 1.0 : (double) guiW / (double) guiH;
@@ -1412,6 +1520,7 @@ public final class Step7Sections {
     }
 
     private static void applyGuiOrtho() {
+        org.lwjgl.opengl.GL13.glActiveTexture(GL11.GL_TEXTURE0);
         int guiW = minecraft.getWindow().getGuiScaledWidth();
         int guiH = minecraft.getWindow().getGuiScaledHeight();
         RenderSystem.matrixMode(GL11.GL_PROJECTION);
@@ -1501,7 +1610,13 @@ public final class Step7Sections {
             // round 10 (init still waiting then, so Main drew
             // cube+logo+text; real TitleScreen from round 12
             // lost panorama AND logo, splash/buttons fine).
+            int errBeforeCube = GL11.glGetError();
             renderPanorama(guiW, guiH, seconds);
+            cubeFfDiag = GL11.ffDiag()
+                    + " errBefore=0x"
+                    + Integer.toHexString(errBeforeCube)
+                    + " errAfterCube=0x"
+                    + Integer.toHexString(GL11.glGetError());
             GL11.glDisable(GL11.GL_DEPTH_TEST);
             GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
         }
@@ -1533,6 +1648,7 @@ public final class Step7Sections {
                         + TitleSections.editionTextureId()
                         + " clientLogoId=" + (clientLogo == null
                                 ? "null" : "" + clientLogo.getId())
+                        + " cubeFf=[" + cubeFfDiag + "]"
                         + " ff=" + GL11.ffDiag()
                         + " glErr=0x" + Integer.toHexString(
                                 GL11.glGetError()) + "\n");
