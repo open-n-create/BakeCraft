@@ -133,6 +133,23 @@ public final class Step7Sections {
     public static String heavyRestoreState() {
         return heavyRestoreState;
     }
+    // Round 34: Proceed/Create/Play froze XR — integrated
+    // server start (makeServerStem -> prepareLevel) ran
+    // synchronously inside drainInjected on the render
+    // thread, so no frame, no COPY LOGS. Worlds still saved
+    // (SelectWorld list proved level.dat written). Dispatch
+    // world-start taps on a daemon thread; render loop draws
+    // a loading screen + watchdog stage logs meanwhile.
+    private static volatile boolean worldLoadRunning;
+    private static volatile boolean worldLoadDone;
+    private static volatile Throwable worldLoadFailure;
+    private static String worldLoadFrom;
+    private static Object worldLoadBeforeScreen;
+    private static long worldLoadStartMs;
+    private static long worldLoadWatchdogMs;
+    public static boolean worldLoadRunning() {
+        return worldLoadRunning;
+    }
 
     /** Round 25: drawable changed (rotation to landscape);
      *  sync vanilla Window fb/gui + screen layout. */
@@ -1846,8 +1863,83 @@ public final class Step7Sections {
      * Screen tick runs at vanilla 20 tps. Transitions are logged
      * into the copyable log the frame after the tap lands.
      */
+    private static boolean isWorldStartTap(String screen) {
+        int guiW = minecraft.getWindow().getGuiScaledWidth();
+        int guiH = minecraft.getWindow().getGuiScaledHeight();
+        double scale = minecraft.getWindow().getGuiScale();
+        double mx = scale > 0 ? GLFW.cursorX() / scale : 0;
+        double my = scale > 0 ? GLFW.cursorY() / scale : 0;
+        if ("ConfirmScreen".equals(screen)) return mx < guiW / 2;
+        if ("CreateWorldScreen".equals(screen)
+                || "SelectWorldScreen".equals(screen)) {
+            return mx < guiW / 2 && my > guiH * 0.75;
+        }
+        return false;
+    }
+
+    private static boolean renderWorldLoading() {
+        long nowMs = System.currentTimeMillis();
+        if (worldLoadDone) {
+            worldLoadRunning = false;
+            worldLoadDone = false;
+            if (progress != null) progress.line(
+                    "world-load stage=done from=" + worldLoadFrom
+                    + " to=" + screenName() + " elapsedMs="
+                    + (nowMs - worldLoadStartMs) + "\n");
+            if (worldLoadFailure != null) {
+                if (progress != null) progress.line(
+                        "FAIL world-load from=" + worldLoadFrom
+                        + " to=" + screenName() + "\n"
+                        + VanillaSections.trace(worldLoadFailure));
+                worldLoadFailure = null;
+                try {
+                    minecraft.setScreen(worldLoadBeforeScreen
+                            instanceof net.minecraft.client.gui
+                                    .screens.Screen
+                            ? (net.minecraft.client.gui.screens
+                                    .Screen) worldLoadBeforeScreen
+                            : new TitleScreen());
+                } catch (Throwable t2) {
+                    if (progress != null) progress.line(
+                            "FAIL world-load restore\n"
+                            + VanillaSections.trace(t2));
+                }
+            }
+            return false;
+        }
+        if (nowMs - worldLoadWatchdogMs >= 5000L) {
+            worldLoadWatchdogMs = nowMs;
+            if (progress != null) progress.line(
+                    "world-load stage=waiting from=" + worldLoadFrom
+                    + " screen=" + screenName() + " elapsedMs="
+                    + (nowMs - worldLoadStartMs)
+                    + " memFreeMB=" + memFreeMb() + "\n");
+        }
+        for (int i = 0; i < 1000 && minecraft.pollTask(); i++) {}
+        int guiW = minecraft.getWindow().getGuiScaledWidth();
+        int guiH = minecraft.getWindow().getGuiScaledHeight();
+        GL11.glClearColor(0.12f, 0.09f, 0.07f, 1.0f);
+        GL11.glClear(GL11.GL_COLOR_BUFFER_BIT
+                | GL11.GL_DEPTH_BUFFER_BIT);
+        applyGuiOrtho();
+        if (font != null) {
+            PoseStack pose = new PoseStack();
+            String msg = "Loading world...";
+            font.drawShadow(pose, msg,
+                    (guiW - font.width(msg)) / 2f,
+                    guiH / 2f - 10, 0xFFFFFF);
+            String sub = screenName() + " "
+                    + ((nowMs - worldLoadStartMs) / 1000) + "s";
+            font.drawShadow(pose, sub,
+                    (guiW - font.width(sub)) / 2f,
+                    guiH / 2f + 4, 0xAAAAAA);
+        }
+        return true;
+    }
+
     public static boolean renderScreen(double seconds) {
         if (!minecraftReady()) return false;
+        if (worldLoadRunning && renderWorldLoading()) return true;
         if (!screenTextureManagerRegistered) {
             // RenderType shard texture binds must resolve in the
             // client's own TextureManager once its font/screen
@@ -1877,6 +1969,29 @@ public final class Step7Sections {
             // line on disk names the stage it died in.
             progress.line(">> input dispatch screen=" + beforeInput
                     + " queued=" + GLFW.injectQueueSize() + "\n");
+        }
+        if (GLFW.injectQueueSize() > 0
+                && isWorldStartTap(beforeInput)) {
+            worldLoadFrom = beforeInput;
+            worldLoadBeforeScreen = beforeScreen;
+            worldLoadFailure = null;
+            worldLoadDone = false;
+            worldLoadRunning = true;
+            worldLoadStartMs = System.currentTimeMillis();
+            worldLoadWatchdogMs = worldLoadStartMs;
+            if (progress != null) progress.line(
+                    "world-load stage=start from=" + beforeInput
+                    + " queued=" + GLFW.injectQueueSize() + "\n");
+            Thread t = new Thread(new Runnable() {
+                public void run() {
+                    GLFW.drainInjected();
+                    worldLoadFailure = GLFW.takeInjectFailure();
+                    worldLoadDone = true;
+                }
+            }, "bakecraft-world-load");
+            t.setDaemon(true);
+            t.start();
+            return renderWorldLoading();
         }
         GLFW.drainInjected();
         Throwable injectFail = GLFW.takeInjectFailure();

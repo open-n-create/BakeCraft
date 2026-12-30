@@ -268,6 +268,8 @@ public final class DesktopMain {
             Step7Sections.createDesktopTestSave();
             String after = Step7Sections.desktopTapSingleplayer();
             out.println("step7 singleplayer tap -> " + after);
+            out.println("desktop world-load async armed running="
+                    + Step7Sections.worldLoadRunning());
             // No worlds yet: vanilla skips straight to
             // CreateWorldScreen from Singleplayer.
             if (!"SelectWorldScreen".equals(after)
