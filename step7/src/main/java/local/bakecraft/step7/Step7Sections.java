@@ -314,29 +314,17 @@ public final class Step7Sections {
                 String out = "step7 minecraft-init CONSTRUCTED font=" + (mc.font != null)
                         + " window=" + (mc.getWindow() != null)
                         + " resources=" + (mc.getResourceManager() != null);
-                // Real screen path: hand the constructed client its
-                // real TitleScreen. setScreen inits it (buttons,
-                // splash, panorama); MouseHandler/KeyboardHandler
-                // callbacks registered by the constructor route
-                // UIKit touches (GLFW.inject*) into screen clicks,
-                // so tapping Singleplayer opens the real
-                // SelectWorldScreen. No mc.stop(): the instance
-                // stays alive and Main renders mc.screen per frame.
-                try {
-                    mc.setScreen(new TitleScreen());
-                } catch (Throwable t) {
-                    return out + " setScreen(TitleScreen) stopped at:\n"
-                            + VanillaSections.trace(t).trim();
-                }
-                // Bypass the initial resource reload overlay:
-                // full reload (atlas stitching + models + DFU via
-                // shim streams) OOMs desktop at 6g heap and would
-                // kill the 3GB XR; TitleScreen/SelectWorld only
-                // need font/widgets/panorama, which load on demand
-                // from the baked assets. Cancel the reload future
-                // if reachable so background workers stop, then
-                // clear the overlay so taps land. World join will
-                // need reload solved properly - named, not hidden.
+                // Bypass the initial FULL resource reload overlay:
+                // atlas stitching + model baking OOMs desktop at
+                // 6g heap and would kill the 3GB XR. But round 8
+                // XR proved cancelling it outright leaves the
+                // client's own font/language/textures unpopulated:
+                // black panorama/buttons, tofu-box text. So cancel
+                // the heavy reload, then run a LIGHT reload on the
+                // client's resource manager with only the title
+                // listeners (font, language, splash, colormaps),
+                // skipping model/atlas/sound baking. World join
+                // still needs full reload solved - named.
                 String overlayState = "none";
                 if (mc.getOverlay() != null) {
                     overlayState = mc.getOverlay().getClass()
@@ -350,6 +338,18 @@ public final class Step7Sections {
                     }
                     mc.setOverlay(null);
                 }
+                out += " " + lightReload(mc);
+                // Real screen path, AFTER light reload so splash,
+                // panorama and buttons init against populated
+                // managers. Touches route through MouseHandler
+                // via GLFW.inject*, so Singleplayer opens the
+                // real CreateWorld/SelectWorld screen.
+                try {
+                    mc.setScreen(new TitleScreen());
+                } catch (Throwable t) {
+                    return out + " setScreen(TitleScreen) stopped at:\n"
+                            + VanillaSections.trace(t).trim();
+                }
                 lastScreenName = screenName();
                 return out + " overlayState=" + overlayState
                         + " screen=" + lastScreenName
@@ -360,6 +360,199 @@ public final class Step7Sections {
                                 : mc.getOverlay().getClass().getSimpleName());
             }
         });
+    }
+
+    private static String lightReloadDetail = "not-run";
+    private static final List<Object> removedListeners =
+            new ArrayList<Object>();
+    public static String lightReloadDetail() { return lightReloadDetail; }
+
+    // Find a List field on obj whose elements' class names contain
+    // needle (field names are mapping-dependent; element type is not).
+    private static List findListField(Object obj, String needle)
+            throws Exception {
+        for (java.lang.reflect.Field f
+                : obj.getClass().getDeclaredFields()) {
+            if (java.lang.reflect.Modifier.isStatic(f.getModifiers()))
+                continue;
+            f.setAccessible(true);
+            Object v = f.get(obj);
+            if (v instanceof List && !((List) v).isEmpty()
+                    && ((List) v).get(0) != null
+                    && ((List) v).get(0).getClass().getName()
+                            .contains(needle)) {
+                return (List) v;
+            }
+        }
+        return null;
+    }
+
+    private static Object findFieldOfType(Object obj, String typeName)
+            throws Exception {
+        for (java.lang.reflect.Field f
+                : obj.getClass().getDeclaredFields()) {
+            if (java.lang.reflect.Modifier.isStatic(f.getModifiers()))
+                continue;
+            f.setAccessible(true);
+            Object v = f.get(obj);
+            if (v != null && v.getClass().getName().equals(typeName))
+                return v;
+        }
+        return null;
+    }
+
+    /**
+     * Light reload: keep only title-screen listeners on the
+     * client's resource manager, reload synchronously, preload
+     * title textures, and verify font/language actually populated
+     * (round 8 XR: tofu + black because none of this had run).
+     */
+    private static String lightReload(Minecraft mc) {
+        try {
+            Object rm = mc.getResourceManager();
+            List listeners = findListField(rm, "ReloadListener");
+            if (listeners == null)
+                listeners = findListField(rm, "net.minecraft");
+            StringBuilder kept = new StringBuilder();
+            int removed = 0;
+            if (listeners != null) {
+                java.util.Iterator it = listeners.iterator();
+                while (it.hasNext()) {
+                    Object l = it.next();
+                    String n = l.getClass().getName();
+                    boolean light = n.contains("Language")
+                            || n.contains("Font")
+                            || n.contains("Splash")
+                            || n.contains("GrassColor")
+                            || n.contains("FoliageColor");
+                    if (light) {
+                        kept.append(l.getClass().getSimpleName())
+                                .append(',');
+                    } else {
+                        removedListeners.add(l);
+                        it.remove();
+                        removed++;
+                    }
+                }
+            }
+            List packs = findListField(rm, "PackResources");
+            if (packs == null || packs.isEmpty()) {
+                packs = new ArrayList();
+                if (vanillaPack != null) packs.add(vanillaPack);
+            }
+            ((SimpleReloadableResourceManager) rm).reload(
+                    DIRECT, DIRECT, packs,
+                    CompletableFuture.completedFuture(
+                            net.minecraft.util.Unit.INSTANCE)).join();
+            // mc.font may snapshot empty providers from before the
+            // reload; if it still measures tofu-width, rebuild it
+            // from the client's FontManager.
+            String fontFix = "kept";
+            if (mc.font.width("Singleplayer") < 10) {
+                Object fm = findFieldOfType(mc,
+                        "net.minecraft.client.gui.font.FontManager");
+                if (fm != null) {
+                    Font fresh = ((FontManager) fm).createFont();
+                    try {
+                        java.lang.reflect.Field ff =
+                                Minecraft.class.getField("font");
+                        ff.setAccessible(true);
+                        try {
+                            java.lang.reflect.Field mod =
+                                    java.lang.reflect.Field.class
+                                            .getDeclaredField("modifiers");
+                            mod.setAccessible(true);
+                            mod.setInt(ff, ff.getModifiers()
+                                    & ~java.lang.reflect.Modifier.FINAL);
+                        } catch (Throwable ignored) {}
+                        ff.set(mc, fresh);
+                        fontFix = "replaced";
+                    } catch (Throwable t) {
+                        fontFix = "replace-failed:" + t;
+                    }
+                } else {
+                    fontFix = "no-fontmanager";
+                }
+            }
+            // Preload title textures through the client's manager
+            // so uploads happen now, named, not silently black.
+            String[] texPaths = {
+                "textures/gui/widgets.png",
+                "textures/gui/title/minecraft.png",
+                "textures/gui/title/background/panorama_0.png",
+                "textures/gui/title/background/panorama_1.png",
+                "textures/gui/title/background/panorama_2.png",
+                "textures/gui/title/background/panorama_3.png",
+                "textures/gui/title/background/panorama_4.png",
+                "textures/gui/title/background/panorama_5.png",
+                "textures/gui/accessibility.png"
+            };
+            StringBuilder tex = new StringBuilder();
+            for (String path : texPaths) {
+                ResourceLocation loc =
+                        new ResourceLocation("minecraft", path);
+                AbstractTexture t =
+                        mc.getTextureManager().getTexture(loc);
+                tex.append(path.substring(path.lastIndexOf('/') + 1))
+                        .append('=')
+                        .append(t == null ? "null" : "" + t.getId())
+                        .append(' ');
+            }
+            String i18n = net.minecraft.client.resources.language.I18n
+                    .get("menu.singleplayer");
+            lightReloadDetail = "lightReload kept=[" + kept + "] removed="
+                    + removed + " packs=" + packs.size()
+                    + " fontW=" + mc.font.width("Singleplayer")
+                    + " fontFix=" + fontFix
+                    + " i18nSingleplayer=\"" + i18n + "\""
+                    + " tex[" + tex + "]";
+            lightReloadDetail += " widgetsRes=" + ((SimpleReloadableResourceManager) rm)
+                    .hasResource(new ResourceLocation("minecraft",
+                            "textures/gui/widgets.png"));
+            return lightReloadDetail;
+        } catch (Throwable t) {
+            lightReloadDetail = "lightReload FAILED\n"
+                    + VanillaSections.trace(t).trim();
+            return lightReloadDetail;
+        }
+    }
+
+    /** Desktop assertion: what XR round 8 lacked must be present. */
+    public static void assertRealScreenAssets() {
+        if (minecraft == null)
+            throw new IllegalStateException("no Minecraft instance");
+        if (lightReloadDetail.contains("FAILED"))
+            throw new IllegalStateException(lightReloadDetail);
+        int w = minecraft.font.width("Singleplayer");
+        if (w < 10)
+            throw new IllegalStateException(
+                    "mc.font tofu width=" + w + " " + lightReloadDetail);
+        String i18n = net.minecraft.client.resources.language.I18n
+                .get("menu.singleplayer");
+        if (i18n == null || i18n.equals("menu.singleplayer")
+                || i18n.isEmpty())
+            throw new IllegalStateException(
+                    "language not loaded i18n=" + i18n);
+        String[] paths = {
+            "textures/gui/widgets.png",
+            "textures/gui/title/minecraft.png",
+            "textures/gui/title/background/panorama_0.png",
+            "textures/font/ascii.png"
+        };
+        for (String path : paths) {
+            ResourceLocation loc =
+                    new ResourceLocation("minecraft", path);
+            if (!((SimpleReloadableResourceManager)
+                    minecraft.getResourceManager()).hasResource(loc))
+                throw new IllegalStateException(
+                        "mc resources missing " + path);
+            AbstractTexture t =
+                    minecraft.getTextureManager().getTexture(loc);
+            if (t == null || t.getId() == 0)
+                throw new IllegalStateException(
+                        "texture not uploaded " + path
+                                + " id=" + (t == null ? "null" : t.getId()));
+        }
     }
 
     // LoadingOverlay.reload is a ReloadInstance wrapping the

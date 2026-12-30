@@ -92,9 +92,28 @@ public final class DesktopMain {
         // synthetic Singleplayer tap through GLFW inject (the UIKit
         // touch path) must open the real SelectWorldScreen.
         try {
+            // Round 8 XR: real screen rendered black with tofu
+            // text because cancelling the initial reload left
+            // mc font/language/textures unpopulated, and desktop
+            // never asserted any of it. Assert now.
+            Step7Sections.assertRealScreenAssets();
+            out.println("step7 real screen assets ok "
+                    + Step7Sections.lightReloadDetail());
+            int drawsBefore = org.lwjgl.opengl.GL11.drawCallCount();
             boolean rendered = Step7Sections.renderScreen(1.0);
+            int draws = org.lwjgl.opengl.GL11.drawCallCount()
+                    - drawsBefore;
+            String screenDiag = org.lwjgl.opengl.GL11.ffDiag();
             out.println("step7 real screen rendered=" + rendered
-                    + " screen=" + Step7Sections.screenName());
+                    + " screen=" + Step7Sections.screenName()
+                    + " drawCalls=" + draws + " " + screenDiag);
+            if (!rendered || draws < 5)
+                throw new IllegalStateException(
+                        "real screen drew too little draws=" + draws);
+            if (screenDiag.contains("boundTex=0 "))
+                throw new IllegalStateException(
+                        "real screen last draw bound no texture: "
+                                + screenDiag);
             String after = Step7Sections.desktopTapSingleplayer();
             out.println("step7 singleplayer tap -> " + after);
             // No worlds yet: vanilla skips straight to

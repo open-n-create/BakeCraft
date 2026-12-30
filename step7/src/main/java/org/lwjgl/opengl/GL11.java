@@ -216,16 +216,39 @@ public final class GL11 {
         viewport[0] = x; viewport[1] = y; viewport[2] = w; viewport[3] = h;
         if (GlNative.available) GlNative.glViewport(x, y, w, h);
     }
+    // Only GLES3-valid caps may reach the native driver; desktop
+    // caps (TEXTURE_2D, ALPHA_TEST, LIGHTING, FOG, NORMALIZE,
+    // RESCALE_NORMAL, POINT_SMOOTH, LINE_SMOOTH, MULTISAMPLE...)
+    // are recorded/no-op here. Passing them through was the
+    // round 8 XR glErr=0x500 (GL_INVALID_ENUM) in frame one.
+    private static boolean glesCap(int cap) {
+        switch (cap) {
+            case 0x0BE2: // BLEND
+            case 0x0B44: // CULL_FACE
+            case 0x0B71: // DEPTH_TEST
+            case 0x0BD0: // DITHER
+            case 0x8037: // POLYGON_OFFSET_FILL
+            case 0x809E: // SAMPLE_ALPHA_TO_COVERAGE
+            case 0x80A0: // SAMPLE_COVERAGE
+            case 0x0C11: // SCISSOR_TEST
+            case 0x0B90: // STENCIL_TEST
+            case 0x8C89: // RASTERIZER_DISCARD
+            case 0x8DB9: // SAMPLE_SHADING (ES3.1, harmless if rejected once)
+                return true;
+            default:
+                return false;
+        }
+    }
     public static void glEnable(int cap) {
         if (cap == GL_TEXTURE_2D) { texEnabled = true; return; }
         if (cap == GL_ALPHA_TEST) { alphaEnabled = true; return; }
-        if (cap == GL_LIGHTING || cap == GL_FOG || cap == GL_COLOR_MATERIAL) return;
+        if (!glesCap(cap)) return;
         if (GlNative.available) GlNative.glEnable(cap);
     }
     public static void glDisable(int cap) {
         if (cap == GL_TEXTURE_2D) { texEnabled = false; return; }
         if (cap == GL_ALPHA_TEST) { alphaEnabled = false; return; }
-        if (cap == GL_LIGHTING || cap == GL_FOG || cap == GL_COLOR_MATERIAL) return;
+        if (!glesCap(cap)) return;
         if (GlNative.available) GlNative.glDisable(cap);
     }
     public static void glCullFace(int mode) { if (GlNative.available) GlNative.glCullFace(mode); }
