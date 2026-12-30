@@ -1539,8 +1539,26 @@ class MojangRemap {
                     // Panorama faces in the jar are placeholders;
                     // shimJars merges the real asset-index faces
                     // over them afterwards.
+                    byte[] data = zf.getInputStream(entry).bytes
+                    // Round 16: FontManager prepare 62.8s XR.
+                    // Unihex provider decodes unicode glyph
+                    // pages; strip it, keep bitmap ascii.
+                    // Unicode chars tofu, init speed wins.
+                    if (name == 'assets/minecraft/font/default.json' ||
+                            name == 'assets/minecraft/font/uniform.json') {
+                        def json = new groovy.json.JsonSlurper()
+                                .parseText(new String(data, 'UTF-8'))
+                        int before = json.providers.size()
+                        json.providers = json.providers.findAll {
+                            it.type != 'unihex'
+                        }
+                        data = groovy.json.JsonOutput
+                                .toJson(json).getBytes('UTF-8')
+                        println "font ${name}: providers " +
+                                "${before} -> ${json.providers.size()}"
+                    }
                     zos.putNextEntry(new ZipEntry(name))
-                    zos.write(zf.getInputStream(entry).bytes)
+                    zos.write(data)
                     zos.closeEntry()
                 } else if (name.startsWith('assets/')) {
                     skippedAssets++

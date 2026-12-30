@@ -81,5 +81,9 @@
     <pattern>net.minecraft.world.level.biome.**</pattern>
     <pattern>net.minecraft.world.level.dimension.**</pattern>
     <pattern>net.minecraft.world.level.levelgen.feature.structures.**</pattern>
+    <!-- Round 16: biome/configured registration clinits live in
+         data.worldgen; tree-shaking strips them, builtin()
+         snapshot copies empty registries. -->
+    <pattern>net.minecraft.data.**</pattern>
   </forceLinkClasses>
 </config>

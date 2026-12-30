@@ -414,6 +414,7 @@ public final class Step7Sections {
     private static int wrappedCount;
     private static boolean datapackProbed;
     private static int datapackPoolCount = -1;
+    private static int datapackBiomeCount = -1;
     private static final java.util.Set<String> prepareDone =
             java.util.Collections.synchronizedSet(
                     new java.util.HashSet<String>());
@@ -863,23 +864,129 @@ public final class Step7Sections {
                     // (compile errors runs 61/62 both packages);
                     // desktop reflection succeeded via
                     // core.RegistryAccess.builtin().
-                    net.minecraft.core.RegistryAccess access =
+                    // Round 16: XR pools=126 fixed, then
+                    // SelectWorld died Missing biome
+                    // nether_wastes. RegistryAccess.builtin()
+                    // snapshots BuiltinRegistries copies on
+                    // FIRST call; registration clinits that
+                    // have not run yet copy empty. Touch every
+                    // registration class directly BEFORE the
+                    // first builtin() call in this process.
+                    Object touched = new Object[] {
+                        net.minecraft.data.worldgen.Pools
+                                .bootstrap(),
+                        net.minecraft.data.worldgen.biome.Biomes
+                                .PLAINS,
+                        net.minecraft.data.worldgen.Features
+                                .END_SPIKE,
+                        net.minecraft.data.worldgen.Carvers.CAVE,
+                        net.minecraft.data.worldgen
+                                .SurfaceBuilders.BADLANDS,
+                        net.minecraft.data.worldgen
+                                .StructureFeatures.PILLAGER_OUTPOST,
+                        net.minecraft.data.worldgen
+                                .ProcessorLists.EMPTY,
+                        net.minecraft.world.level.dimension
+                                .DimensionType.DEFAULT_OVERWORLD,
+                        net.minecraft.world.level.levelgen
+                                .NoiseGeneratorSettings.OVERWORLD
+                    };
+                    probeLog.append(" touched=")
+                            .append(java.util.Arrays
+                                    .hashCode((Object[]) touched)
+                                    != 0);
+                    net.minecraft.core.RegistryAccess
+                            .RegistryHolder access =
                             net.minecraft.core.RegistryAccess
                                     .builtin();
-                    net.minecraft.core.Registry poolReg =
-                            access.registryOrThrow(
-                                    net.minecraft.core.Registry
-                                            .TEMPLATE_POOL_REGISTRY);
-                    int poolSize = poolReg.entrySet().size();
-                    datapackPoolCount = poolSize;
+                    // Probe every dynamic registry count.
+                    Object[][] regs = {
+                        {"biome", net.minecraft.core.Registry
+                                .BIOME_REGISTRY},
+                        {"dimension_type",
+                                net.minecraft.core.Registry
+                                        .DIMENSION_TYPE_REGISTRY},
+                        {"level_stem",
+                                net.minecraft.core.Registry
+                                        .LEVEL_STEM_REGISTRY},
+                        {"noise", net.minecraft.core.Registry
+                                .NOISE_GENERATOR_SETTINGS_REGISTRY},
+                        {"configured_surface_builder",
+                                net.minecraft.core.Registry
+                                        .CONFIGURED_SURFACE_BUILDER_REGISTRY},
+                        {"configured_carver",
+                                net.minecraft.core.Registry
+                                        .CONFIGURED_CARVER_REGISTRY},
+                        {"configured_feature",
+                                net.minecraft.core.Registry
+                                        .CONFIGURED_FEATURE_REGISTRY},
+                        {"configured_structure_feature",
+                                net.minecraft.core.Registry
+                                        .CONFIGURED_STRUCTURE_FEATURE_REGISTRY},
+                        {"processor_list",
+                                net.minecraft.core.Registry
+                                        .PROCESSOR_LIST_REGISTRY},
+                        {"template_pool",
+                                net.minecraft.core.Registry
+                                        .TEMPLATE_POOL_REGISTRY}
+                    };
+                    for (Object[] r : regs) {
+                        int n = -1;
+                        try {
+                            n = access.registryOrThrow(
+                                    (net.minecraft.resources
+                                            .ResourceKey) r[1])
+                                    .entrySet().size();
+                        } catch (Throwable e) {
+                            probeLog.append(' ').append(r[0])
+                                    .append("=ERR");
+                        }
+                        if (n >= 0)
+                            probeLog.append(' ').append(r[0])
+                                    .append('=').append(n);
+                        if ("biome".equals(r[0]))
+                            datapackBiomeCount = n;
+                        if ("template_pool".equals(r[0]))
+                            datapackPoolCount = n;
+                    }
+                    // If builtin snapshot still lacks biomes
+                    // (builtin() was called earlier in init),
+                    // load datapack registries from the baked
+                    // data/ JSON, the vanilla server route.
+                    if (datapackBiomeCount < 50) {
+                        try {
+                            net.minecraft.core.RegistryAccess
+                                    .load(access,
+                                    net.minecraft.resources
+                                            .RegistryReadOps.create(
+                                            com.mojang.serialization
+                                                    .JsonOps.INSTANCE,
+                                            serverRm, access));
+                            datapackBiomeCount = access
+                                    .registryOrThrow(
+                                            net.minecraft.core
+                                                    .Registry
+                                                    .BIOME_REGISTRY)
+                                    .entrySet().size();
+                            datapackPoolCount = access
+                                    .registryOrThrow(
+                                            net.minecraft.core
+                                                    .Registry
+                                                    .TEMPLATE_POOL_REGISTRY)
+                                    .entrySet().size();
+                            probeLog.append(" afterLoad biome=")
+                                    .append(datapackBiomeCount)
+                                    .append(" template_pool=")
+                                    .append(datapackPoolCount);
+                        } catch (Throwable e) {
+                            probeLog.append(" load=ERR:")
+                                    .append(e);
+                            plog("FAIL registry load\n"
+                                    + VanillaSections.trace(e));
+                        }
+                    }
                     probeLog.append(" builtinPools=")
-                            .append(poolSize);
-                    if (!poolReg.entrySet().isEmpty())
-                        probeLog.append(" poolSample=")
-                                .append(((java.util.Map.Entry)
-                                        poolReg.entrySet()
-                                                .iterator().next())
-                                        .getKey());
+                            .append(datapackPoolCount);
                 } catch (Throwable t) {
                     Throwable cause = t;
                     while (cause instanceof
@@ -973,6 +1080,12 @@ public final class Step7Sections {
             throw new IllegalStateException(
                     "datapack probe pools=" + datapackPoolCount
                     + " expect >=100 builtin template pools");
+        // Round 16: XR pools fixed, biome registry empty ->
+        // Missing nether_wastes on SelectWorld transition.
+        if (datapackBiomeCount < 50)
+            throw new IllegalStateException(
+                    "datapack probe biomes=" + datapackBiomeCount
+                    + " expect >=50 builtin biomes");
         if (wrappedCount != 5)
             throw new IllegalStateException(
                     "listener wrapped=" + wrappedCount + " expect 5");
@@ -1263,6 +1376,31 @@ public final class Step7Sections {
      * touches use, then one render so the transition logs.
      * Returns the resulting screen name.
      */
+    /** Desktop only: existing save so tap takes SelectWorld path. */
+    public static void createDesktopTestSave() throws Exception {
+        File dir = new File(new File(
+                minecraft.gameDirectory, "saves"), "BakeCraftTest");
+        dir.mkdirs();
+        net.minecraft.nbt.CompoundTag data =
+                new net.minecraft.nbt.CompoundTag();
+        data.putString("LevelName", "BakeCraftTest");
+        data.putInt("GameType", 0);
+        data.putInt("DataVersion", 2586);
+        data.putLong("LastPlayed", System.currentTimeMillis());
+        data.putLong("RandomSeed", 12345L);
+        net.minecraft.nbt.CompoundTag version =
+                new net.minecraft.nbt.CompoundTag();
+        version.putInt("Id", 2586);
+        version.putString("Name", "1.16.5");
+        version.putBoolean("Snapshot", false);
+        data.put("Version", version);
+        net.minecraft.nbt.CompoundTag root =
+                new net.minecraft.nbt.CompoundTag();
+        root.put("Data", data);
+        net.minecraft.nbt.NbtIo.writeCompressed(root,
+                new File(dir, "level.dat"));
+    }
+
     public static String desktopTapSingleplayer() throws Exception {
         if (!minecraftReady()) return "none";
         // Wait for the initial resource reload / LoadingOverlay

@@ -133,6 +133,9 @@ public final class DesktopMain {
                 throw new IllegalStateException(
                         "real screen last draw bound no texture: "
                                 + screenDiag);
+            // Round 16: XR has existing saves, tap takes
+            // SelectWorld path desktop never exercised.
+            Step7Sections.createDesktopTestSave();
             String after = Step7Sections.desktopTapSingleplayer();
             out.println("step7 singleplayer tap -> " + after);
             // No worlds yet: vanilla skips straight to
