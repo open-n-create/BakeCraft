@@ -411,6 +411,8 @@ public final class Step7Sections {
     private static volatile boolean initFailed;
     private static volatile boolean fallbackReady;
     private static int wrappedCount;
+    private static boolean datapackProbed;
+    private static int datapackPoolCount = -1;
     private static final java.util.Set<String> prepareDone =
             java.util.Collections.synchronizedSet(
                     new java.util.HashSet<String>());
@@ -704,7 +706,9 @@ public final class Step7Sections {
         if (initDone || initFailed || minecraft == null) return;
         long now = System.currentTimeMillis();
         long elapsed = now - initStartMs;
-        if (elapsed > 30000L) {
+        // XR init legitimately took 32s (round 12 log); only
+        // watchdog when prepare progress stalls, hard cap 90s.
+        if (elapsed > 90000L) {
             failInit("timeout stage=" + initStage
                     + " elapsedMs=" + elapsed
                     + " applyQueue=" + applyQueue.size()
@@ -773,6 +777,49 @@ public final class Step7Sections {
             texIndex++;
             return;
         }
+        // Datapack probe (round 14): XR Singleplayer transition
+        // failed in ListPoolElement codec, elements empty, while
+        // desktop reached CreateWorldScreen. Probe server-pack
+        // listing + one pool JSON here so COPY LOGS names the
+        // layer (listing vs stream vs decode) before any tap.
+        if (!datapackProbed) {
+            datapackProbed = true;
+            initStage = "datapack-probe";
+            try {
+                VanillaPackResources serverPack =
+                        new VanillaPackResources("minecraft");
+                java.util.Collection<ResourceLocation> pools =
+                        serverPack.getResources(
+                                PackType.SERVER_DATA, "minecraft",
+                                "worldgen/template_pool", 10,
+                                new Predicate<String>() {
+                                    public boolean test(String s) {
+                                        return s.endsWith(".json");
+                                    }
+                                });
+                datapackPoolCount = pools.size();
+                String sample = pools.isEmpty() ? "none"
+                        : pools.iterator().next().toString();
+                int bytes = -1;
+                if (!pools.isEmpty()) {
+                    java.io.InputStream in = serverPack.getResource(
+                            PackType.SERVER_DATA,
+                            pools.iterator().next());
+                    bytes = 0;
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0) bytes += n;
+                    in.close();
+                }
+                plog("datapack probe pools=" + datapackPoolCount
+                        + " sample=" + sample
+                        + " sampleBytes=" + bytes + "\n");
+            } catch (Throwable t) {
+                plog("FAIL datapack probe\n"
+                        + VanillaSections.trace(t));
+            }
+            return;
+        }
         // Font fix + detail + real screen, once.
         initStage = "set-screen";
         try {
@@ -838,6 +885,9 @@ public final class Step7Sections {
             throw new IllegalStateException(lightReloadDetail);
         // Round 12: XR picked wrong list field (kept=[] removed=1)
         // while desktop kept 5/removed 14. Assert exact counts.
+        if (datapackPoolCount <= 0)
+            throw new IllegalStateException(
+                    "datapack probe pools=" + datapackPoolCount);
         if (wrappedCount != 5)
             throw new IllegalStateException(
                     "listener wrapped=" + wrappedCount + " expect 5");
