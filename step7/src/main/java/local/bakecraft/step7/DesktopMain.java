@@ -20,6 +20,20 @@ public final class DesktopMain {
         VanillaSections.Progress progress = new VanillaSections.Progress() {
             public void line(String s) { out.print(s); out.flush(); }
         };
+        // Round 18: simulate the XR early snapshot. Touching
+        // RegistryAccess before any registration clinit takes
+        // the BUILTIN copy empty (XR: directBiomes=79, holder
+        // biome=0, only SelectWorld died). The bootstrap sync
+        // must refill the holder in place; asserted below.
+        try {
+            int earlyBiome = VanillaSections.holderBiomeCount();
+            out.println("desktop early-snapshot holderBiome="
+                    + earlyBiome);
+        } catch (Throwable t) {
+            out.println("FAIL desktop early snapshot");
+            t.printStackTrace(out);
+            System.exit(1);
+        }
         VanillaSections.runAll(progress);
         TitleSections.runAll(progress);
         Step7Sections.runAll(progress);
@@ -115,6 +129,13 @@ public final class DesktopMain {
             // text because cancelling the initial reload left
             // mc font/language/textures unpopulated, and desktop
             // never asserted any of it. Assert now.
+            int holderBiome = VanillaSections.holderBiomeCount();
+            out.println("desktop holder biome after sync="
+                    + holderBiome);
+            if (holderBiome < 50)
+                throw new IllegalStateException(
+                        "holder biome=" + holderBiome
+                                + " expect >=50 after sync");
             Step7Sections.assertRealScreenAssets();
             out.println("step7 real screen assets ok "
                     + Step7Sections.lightReloadDetail());
@@ -126,6 +147,11 @@ public final class DesktopMain {
             out.println("step7 real screen rendered=" + rendered
                     + " screen=" + Step7Sections.screenName()
                     + " drawCalls=" + draws + " " + screenDiag);
+            out.println("desktop panorama patched="
+                    + Step7Sections.panoramaPatched());
+            if (!Step7Sections.panoramaPatched())
+                throw new IllegalStateException(
+                        "title panorama not patched");
             if (!rendered || draws < 5)
                 throw new IllegalStateException(
                         "real screen drew too little draws=" + draws);

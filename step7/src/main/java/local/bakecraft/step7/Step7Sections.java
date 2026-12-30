@@ -85,6 +85,7 @@ public final class Step7Sections {
     private static VanillaSections.Progress progress;
     private static String lastScreenName = "";
     private static boolean screenTextureManagerRegistered;
+    private static Object panoramaPatchedScreen;
     private static long lastScreenTickMs;
 
     public static boolean minecraftReady() {
@@ -925,6 +926,13 @@ public final class Step7Sections {
                                 .append(e.getClass()
                                         .getSimpleName());
                     }
+                    // Round 18: XR snapshot stale (direct=79,
+                    // holder=0); sync in place before counting
+                    // so probe + SelectWorld see full registries.
+                    probeLog.append(" sync=[")
+                            .append(VanillaSections
+                                    .syncBuiltinHolder())
+                            .append(']');
                     net.minecraft.core.RegistryAccess
                             .RegistryHolder access =
                             net.minecraft.core.RegistryAccess
@@ -1304,6 +1312,109 @@ public final class Step7Sections {
         String copy = "Copyright Mojang AB. Do not distribute!";
         font.drawShadow(pose, copy, guiW - font.width(copy) - 2, guiH - 10, 0xFFFFFF);
         RenderSystem.disableBlend();
+    }
+
+
+    /**
+     * Round 18: real TitleScreen panorama is black on XR (fake
+     * title panorama was fine; ~2s in, init done swaps to the
+     * real screen and the background goes black; guard-restored
+     * TitleScreen same). Vanilla CubeMap/PanoramaRenderer path
+     * does not produce visible faces through the FF shim, while
+     * renderPanorama (same textures, our cube) is XR-proven.
+     * Patch each new TitleScreen instance's PanoramaRenderer
+     * field with a subclass drawing the proven cube, then
+     * restore the GUI ortho TitleScreen expects afterwards.
+     * Also rebinds/logs the client TextureManager panorama ids.
+     */
+    public static void ensureTitlePanorama() {
+        if (minecraft == null
+                || !(minecraft.screen instanceof TitleScreen)
+                || minecraft.screen == panoramaPatchedScreen)
+            return;
+        try {
+            StringBuilder ids = new StringBuilder();
+            for (int i = 0; i < 6; i++) {
+                AbstractTexture t = minecraft.getTextureManager()
+                        .getTexture(new ResourceLocation("minecraft",
+                                "textures/gui/title/background/"
+                                        + "panorama_" + i + ".png"));
+                if (i > 0) ids.append(',');
+                ids.append(t == null ? "null" : "" + t.getId());
+            }
+            java.lang.reflect.Field found = null;
+            for (Class c = minecraft.screen.getClass();
+                    c != null && found == null;
+                    c = c.getSuperclass()) {
+                for (java.lang.reflect.Field f
+                        : c.getDeclaredFields()) {
+                    if (f.getType().getName().equals(
+                            "net.minecraft.client.renderer"
+                                    + ".PanoramaRenderer")) {
+                        found = f;
+                        break;
+                    }
+                }
+            }
+            if (found == null) {
+                if (progress != null) progress.line(
+                        "FAIL panorama patch: no PanoramaRenderer"
+                                + " field\n");
+                panoramaPatchedScreen = minecraft.screen;
+                return;
+            }
+            found.setAccessible(true);
+            net.minecraft.client.renderer.PanoramaRenderer patched =
+                    new net.minecraft.client.renderer.PanoramaRenderer(
+                            new net.minecraft.client.renderer.CubeMap(
+                                    new ResourceLocation(
+                                            "textures/gui/title"
+                                                    + "/background"
+                                                    + "/panorama"))) {
+                        @Override
+                        public void render(float partial,
+                                float alpha) {
+                            int guiW = minecraft.getWindow()
+                                    .getGuiScaledWidth();
+                            int guiH = minecraft.getWindow()
+                                    .getGuiScaledHeight();
+                            renderPanorama(guiW, guiH,
+                                    System.currentTimeMillis()
+                                            / 1000.0);
+                            applyGuiOrtho();
+                        }
+                    };
+            found.set(minecraft.screen, patched);
+            panoramaPatchedScreen = minecraft.screen;
+            if (progress != null) progress.line(
+                    "panorama patched screen="
+                            + screenName()
+                            + " clientTexIds=" + ids
+                            + " cubeTexIds="
+                            + panoramaTex[0] + "," + panoramaTex[1]
+                            + "," + panoramaTex[2] + ","
+                            + panoramaTex[3] + "," + panoramaTex[4]
+                            + "," + panoramaTex[5]
+                            + " ready=" + panoramaReady + "\n");
+        } catch (Throwable t) {
+            panoramaPatchedScreen = minecraft.screen;
+            if (progress != null) progress.line(
+                    "FAIL panorama patch\n"
+                            + VanillaSections.trace(t));
+        }
+    }
+
+    public static boolean panoramaPatched() {
+        return minecraft != null
+                && minecraft.screen != null
+                && minecraft.screen == panoramaPatchedScreen;
+    }
+
+    private static void applyGuiOrtho() {
+        ensureTitlePanorama();
+        int guiW = minecraft.getWindow().getGuiScaledWidth();
+        int guiH = minecraft.getWindow().getGuiScaledHeight();
+        applyGuiOrtho();
     }
 
     /**

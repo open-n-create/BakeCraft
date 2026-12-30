@@ -47,6 +47,107 @@ public final class VanillaSections {
 
     private VanillaSections() {}
 
+    /**
+     * Round 18: XR directBiomes=79 but holder biome=0. The
+     * RegistryAccess.BUILTIN holder is a snapshot copy taken at
+     * first touch of RegistryAccess, which on XR happens before
+     * the registration clinits run (pools=126 because
+     * BuiltinRegistries clinit bootstraps Pools itself; biomes/
+     * features/surface/carvers register only when their own
+     * clinits run). Touching clinits later fills the direct
+     * BuiltinRegistries but never the snapshot. Other menus
+     * (Options/Accessibility/Multiplayer) never read dynamic
+     * registries; SelectWorld does (MultiNoiseBiomeSource
+     * preset -> getOrThrow nether_wastes), so only it died.
+     * Fix: copy every missing entry from the direct registries
+     * into the holder's registries in place (same holder object
+     * every caller already holds), preserving direct IDs.
+     * Idempotent; safe to call again at probe time.
+     */
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    public static String syncBuiltinHolder() {
+        net.minecraft.core.RegistryAccess.RegistryHolder holder =
+                net.minecraft.core.RegistryAccess.builtin();
+        Object[][] pairs = {
+            {"biome", Registry.BIOME_REGISTRY,
+                net.minecraft.data.BuiltinRegistries.BIOME},
+            {"configured_surface_builder",
+                Registry.CONFIGURED_SURFACE_BUILDER_REGISTRY,
+                net.minecraft.data.BuiltinRegistries
+                        .CONFIGURED_SURFACE_BUILDER},
+            {"configured_carver",
+                Registry.CONFIGURED_CARVER_REGISTRY,
+                net.minecraft.data.BuiltinRegistries
+                        .CONFIGURED_CARVER},
+            {"configured_feature",
+                Registry.CONFIGURED_FEATURE_REGISTRY,
+                net.minecraft.data.BuiltinRegistries
+                        .CONFIGURED_FEATURE},
+            {"configured_structure_feature",
+                Registry.CONFIGURED_STRUCTURE_FEATURE_REGISTRY,
+                net.minecraft.data.BuiltinRegistries
+                        .CONFIGURED_STRUCTURE_FEATURE},
+            {"processor_list", Registry.PROCESSOR_LIST_REGISTRY,
+                net.minecraft.data.BuiltinRegistries.PROCESSOR_LIST},
+            {"template_pool", Registry.TEMPLATE_POOL_REGISTRY,
+                net.minecraft.data.BuiltinRegistries.TEMPLATE_POOL},
+            {"noise", Registry.NOISE_GENERATOR_SETTINGS_REGISTRY,
+                net.minecraft.data.BuiltinRegistries
+                        .NOISE_GENERATOR_SETTINGS}
+        };
+        StringBuilder sb = new StringBuilder();
+        for (Object[] pair : pairs) {
+            String name = (String) pair[0];
+            net.minecraft.resources.ResourceKey key =
+                    (net.minecraft.resources.ResourceKey) pair[1];
+            Registry source = (Registry) pair[2];
+            net.minecraft.core.WritableRegistry target =
+                    holder.registryOrThrow(key);
+            int added = 0;
+            int failed = 0;
+            for (Object e : source.entrySet()) {
+                java.util.Map.Entry entry =
+                        (java.util.Map.Entry) e;
+                net.minecraft.resources.ResourceKey entryKey =
+                        (net.minecraft.resources.ResourceKey)
+                                entry.getKey();
+                if (target.containsKey(entryKey)) continue;
+                int id = source.getId(entry.getValue());
+                try {
+                    target.registerMapping(id, entryKey,
+                            entry.getValue(),
+                            com.mojang.serialization.Lifecycle
+                                    .stable());
+                    added++;
+                } catch (Throwable t1) {
+                    try {
+                        target.register(entryKey, entry.getValue(),
+                                com.mojang.serialization.Lifecycle
+                                        .stable());
+                        added++;
+                    } catch (Throwable t2) {
+                        failed++;
+                    }
+                }
+            }
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(name).append('=')
+              .append(target.entrySet().size())
+              .append('/').append(source.entrySet().size())
+              .append("(+").append(added);
+            if (failed > 0) sb.append(",fail=").append(failed);
+            sb.append(",same=").append(target == source)
+              .append(')');
+        }
+        return sb.toString();
+    }
+
+    public static int holderBiomeCount() {
+        return net.minecraft.core.RegistryAccess.builtin()
+                .registryOrThrow(Registry.BIOME_REGISTRY)
+                .entrySet().size();
+    }
+
     public static String trace(Throwable t) {
         StringBuilder sb = new StringBuilder();
         int depth = 0;
@@ -221,6 +322,9 @@ public final class VanillaSections {
             };
             int directBiomes = net.minecraft.data.BuiltinRegistries
                     .BIOME.entrySet().size();
+            // Round 18: fill the BUILTIN snapshot in place; on
+            // XR it was taken before these clinits ran.
+            String holderSync = syncBuiltinHolder();
             Bootstrap.bootStrap();
             return "vanilla bootstrap done"
                  + " blocks=" + Registry.BLOCK.keySet().size()
@@ -236,7 +340,8 @@ public final class VanillaSections {
                  + " menus=" + Registry.MENU.keySet().size()
                  + " attributes=" + Registry.ATTRIBUTE.keySet().size()
                  + " touched=" + touched.length
-                 + " directBiomes=" + directBiomes;
+                 + " directBiomes=" + directBiomes
+                 + " holderSync=[" + holderSync + "]";
         }});
 
         section(out, "vanilla-registry-lookup", new Section() { public String run() {
