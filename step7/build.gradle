@@ -1340,12 +1340,8 @@ class RewriteVisitor extends ClassVisitor {
         // CreateWorldScreen skips ConfirmScreen straight to
         // vanilla loading. Brandon direction fix at source.
         boolean lifecyclePatch =
-            name == 'lifecycle' &&
-            desc == '()Lcom/mojang/serialization/Lifecycle;' &&
-            (className == 'net/minecraft/core/RegistryAccess$RegistryHolder' ||
-             className == 'net/minecraft/world/level/levelgen/WorldGenSettings' ||
-             className == 'net/minecraft/core/MappedRegistry' ||
-             className == 'net/minecraft/core/Registry')
+            (name == 'lifecycle' || name == 'experimental') &&
+            desc == '()Lcom/mojang/serialization/Lifecycle;'
         if (lifecyclePatch) {
             MethodVisitor mv2 = super.visitMethod(access, name, desc, signature, exceptions)
             if (mv2 != null) {
