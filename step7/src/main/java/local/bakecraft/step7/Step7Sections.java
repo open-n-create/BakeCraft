@@ -2757,6 +2757,21 @@ public final class Step7Sections {
         return false;
     }
 
+    /** Desktop only: direct CreateWorldScreen.mouseClicked. */
+    public static boolean desktopDirectClickCreate()
+            throws Exception {
+        if (!minecraftReady() || minecraft.screen == null)
+            return false;
+        int guiW = minecraft.getWindow().getGuiScaledWidth();
+        int guiH = minecraft.getWindow().getGuiScaledHeight();
+        double x = guiW / 2 - 80;
+        double y = guiH - 28 + 10;
+        if (progress != null) progress.line(
+                "desktop direct mouseClicked gui=" + x + "," + y
+                + " screen=" + screenName() + "\n");
+        return minecraft.screen.mouseClicked(x, y, 0);
+    }
+
     public static String desktopTapSingleplayer() throws Exception {
         if (!minecraftReady()) return "none";
         // Wait for the initial resource reload / LoadingOverlay

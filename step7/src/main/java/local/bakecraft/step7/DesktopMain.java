@@ -458,6 +458,55 @@ public final class DesktopMain {
             if (sawConfirm)
                 throw new IllegalStateException(
                         "Experimental ConfirmScreen desktop");
+            // Inject click did not land desktop (run 132/133:
+            // active=true, dispatch done 261ms, still
+            // CreateWorldScreen). Direct screen.mouseClicked
+            // on main as fallback proof of Create path; logger
+            // thread polls transitions while main may block in
+            // doLoadLevel. Desktop JVM only, not XR proof.
+            if ("CreateWorldScreen".equals(
+                    Step7Sections.screenName())) {
+                out.println("desktop create-flow inject did not"
+                        + " land, direct mouseClicked fallback");
+                Thread logger = new Thread(new Runnable() {
+                    public void run() {
+                        String last = "";
+                        long end = System.currentTimeMillis()
+                                + 120000L;
+                        while (System.currentTimeMillis() < end) {
+                            String now = Step7Sections.screenName();
+                            if (!now.equals(last)) {
+                                last = now;
+                                out.println("desktop direct-create"
+                                        + " screen -> " + now
+                                        + " heavy="
+                                        + Step7Sections
+                                            .heavyRestoreState());
+                                out.flush();
+                            }
+                            try { Thread.sleep(1000L); }
+                            catch (InterruptedException e) {
+                                return;
+                            }
+                        }
+                    }
+                }, "desktop-direct-create-logger");
+                logger.setDaemon(true);
+                logger.start();
+                boolean clicked =
+                        Step7Sections.desktopDirectClickCreate();
+                out.println("desktop direct-create clicked="
+                        + clicked + " screen="
+                        + Step7Sections.screenName());
+                for (int i = 0; i < 20; i++) {
+                    Step7Sections.renderScreen(1.0);
+                    Thread.sleep(250L);
+                    out.println("desktop direct-create poll screen="
+                            + Step7Sections.screenName());
+                    if (!"CreateWorldScreen".equals(
+                            Step7Sections.screenName())) break;
+                }
+            }
         } catch (Throwable t) {
             out.println("FAIL desktop real screen path");
             t.printStackTrace(out);
