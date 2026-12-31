@@ -72,6 +72,32 @@ public final class VanillaSections {
 
     private static boolean syncingHolder;
 
+    // Round 40: Brandon idea - fix Experimental Settings at
+    // source. Holder registries copied/synced by us carry
+    // experimental lifecycle, so CreateWorldScreen shows
+    // ConfirmScreen Proceed. Vanilla builtin registries are
+    // stable; mark synced registries stable, Create goes
+    // straight to vanilla loading, no Proceed tap.
+    private static void markStable(Object registry) {
+        Class c = registry.getClass();
+        while (c != null) {
+            java.lang.reflect.Field[] fields =
+                    c.getDeclaredFields();
+            for (int i = 0; i < fields.length; i++) {
+                if (fields[i].getType().getName().equals(
+                        "com.mojang.serialization.Lifecycle")) {
+                    try {
+                        fields[i].setAccessible(true);
+                        fields[i].set(registry,
+                            com.mojang.serialization.Lifecycle
+                                    .stable());
+                    } catch (Throwable ignored) {}
+                }
+            }
+            c = c.getSuperclass();
+        }
+    }
+
     @SuppressWarnings({"rawtypes", "unchecked"})
     public static String syncBuiltinHolder(
             net.minecraft.core.RegistryAccess.RegistryHolder
@@ -97,6 +123,28 @@ public final class VanillaSections {
     private static String syncBuiltinHolderInner(
             net.minecraft.core.RegistryAccess.RegistryHolder
                     holder) {
+        // Mark every registry in holder stable (dimension,
+        // level stem, etc. aggregate into lifecycle check).
+        try {
+            Class hc = holder.getClass();
+            while (hc != null) {
+                java.lang.reflect.Field[] hf =
+                        hc.getDeclaredFields();
+                for (int i = 0; i < hf.length; i++) {
+                    try {
+                        hf[i].setAccessible(true);
+                        Object v = hf[i].get(holder);
+                        if (v instanceof java.util.Map) {
+                            for (Object rv :
+                                    ((java.util.Map) v)
+                                            .values())
+                                markStable(rv);
+                        }
+                    } catch (Throwable ignored) {}
+                }
+                hc = hc.getSuperclass();
+            }
+        } catch (Throwable ignored) {}
         Object[][] pairs = {
             {"biome", Registry.BIOME_REGISTRY,
                 net.minecraft.data.BuiltinRegistries.BIOME},
@@ -174,6 +222,9 @@ public final class VanillaSections {
                 }
               }
             }
+            markStable(target);
+            markStable(source);
+            for (Object tObj : targets) markStable(tObj);
             if (sb.length() > 0) sb.append(' ');
             sb.append(name).append('=')
               .append(target.entrySet().size())
