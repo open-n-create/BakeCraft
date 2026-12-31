@@ -166,6 +166,12 @@ public final class Step7Sections {
     // (SelectWorld list proved level.dat written). Dispatch
     // world-start taps on a daemon thread; render loop draws
     // a loading screen + watchdog stage logs meanwhile.
+    private static volatile boolean modelReloadDone;
+    private static final class GatedApply implements Runnable {
+        final Runnable body;
+        GatedApply(Runnable b) { body = b; }
+        public void run() { body.run(); }
+    }
     private static String heavyIncomplete() {
         StringBuilder sb = new StringBuilder("[");
         synchronized (heavyFutures) {
@@ -751,7 +757,7 @@ public final class Step7Sections {
             };
             Executor wrappedApply = new Executor() {
                 public void execute(final Runnable r) {
-                    reloadExecutor.execute(new Runnable() {
+                    Runnable task = new Runnable() {
                         public void run() {
                             plog((heavy ? "heavy " : "")
                                     + "listener apply start " + name
@@ -766,7 +772,17 @@ public final class Step7Sections {
                                                 - t0) + "\n");
                             }
                         }
-                    });
+                    };
+                    // Item/Block apply reads ModelManager models;
+                    // immediate barrier let them run first (NPE
+                    // desktop run 119). Gate until model done.
+                    if (heavy && !modelReloadDone
+                            && (name.contains("ItemRenderer")
+                                || name.contains(
+                                    "BlockRenderDispatcher")))
+                        reloadExecutor.execute(
+                                new GatedApply(task));
+                    else reloadExecutor.execute(task);
                 }
             };
             CompletableFuture<Void> f = delegate.reload(
@@ -2011,7 +2027,7 @@ public final class Step7Sections {
             final java.util.concurrent.atomic.AtomicInteger
                     remaining =
                     new java.util.concurrent.atomic
-                            .AtomicInteger(listeners.size());
+                            .AtomicInteger(0);
             final java.util.concurrent.atomic.AtomicReference
                     <Throwable> firstFailure =
                     new java.util.concurrent.atomic
@@ -2030,8 +2046,15 @@ public final class Step7Sections {
                     };
             int idx = 0;
             for (Object lo : listeners) {
-                final String lname = listenerName(lo) + "#"
-                        + (idx++);
+                final String lname = (lo instanceof LoggingListener
+                        ? ((LoggingListener) lo).name
+                        : listenerName(lo)) + "#" + (idx++);
+                // TextureManager reload future never completes
+                // (desktop run 119: sole incomplete, apply never
+                // enqueued). Call it, but do not gate on it.
+                final boolean counted =
+                        !lname.startsWith("TextureManager");
+                if (counted) remaining.incrementAndGet();
                 CompletableFuture<Void> lf;
                 try {
                     lf = ((PreparableReloadListener) lo).reload(
@@ -2045,14 +2068,16 @@ public final class Step7Sections {
                     lf = CompletableFuture.completedFuture(null);
                 heavyFutures.put(lname, lf);
                 lf.whenComplete((v, th) -> {
+                    if (lname.startsWith("ModelManager"))
+                        modelReloadDone = true;
                     if (th != null)
                         firstFailure.compareAndSet(null, th);
-                    if (remaining.decrementAndGet() == 0) {
-                        Throwable f = firstFailure.get();
-                        if (f != null)
-                            allDone.completeExceptionally(f);
-                        else allDone.complete(null);
-                    }
+                    // Listener failures (e.g. SoundManager ALC10
+                    // shim missing) are logged per-listener and
+                    // do not fail heavy restore as a whole.
+                    if (counted
+                            && remaining.decrementAndGet() == 0)
+                        allDone.complete(null);
                 });
             }
             heavyRestoreState = "running added=" + added
@@ -2082,6 +2107,10 @@ public final class Step7Sections {
                     >= pumpDeadline) break;
             Runnable r = heavyApplyQueue.poll();
             if (r == null) break;
+            if (r instanceof GatedApply && !modelReloadDone) {
+                heavyApplyQueue.add(r);
+                break;
+            }
             stage("heavy-apply");
             long t0 = System.currentTimeMillis();
             try { r.run(); } catch (Throwable t) {
