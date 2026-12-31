@@ -2730,7 +2730,9 @@ public final class Step7Sections {
                             px, py);
                     GLFW.injectMouseButton(0, GLFW.GLFW_RELEASE,
                             px, py);
-                    renderScreen(1.0);
+                    // No renderScreen here: desktop flow thread
+                    // injects, main thread renders (RenderSystem
+                    // wrong-thread otherwise, run 131 desktop).
                     return true;
                 }
             }

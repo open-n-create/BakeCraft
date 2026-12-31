@@ -409,7 +409,6 @@ public final class DesktopMain {
                                     + now + ", stopping wait");
                                 break;
                             }
-                            Step7Sections.renderScreen(1.0);
                             Thread.sleep(250L);
                         }
                     } catch (Throwable t) {
@@ -439,7 +438,12 @@ public final class DesktopMain {
                     out.flush();
                 }
                 if ("ConfirmScreen".equals(now)) sawConfirm = true;
-                Thread.sleep(1000L);
+                try { Step7Sections.renderScreen(1.0); }
+                catch (Throwable t) {
+                    out.println("desktop create-flow render error "
+                            + t);
+                }
+                Thread.sleep(250L);
             }
             out.println("desktop create-flow end alive="
                     + flow.isAlive() + " screen="
