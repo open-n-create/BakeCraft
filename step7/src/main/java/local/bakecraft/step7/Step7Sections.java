@@ -2272,6 +2272,16 @@ public final class Step7Sections {
      * world-load thread once, budgets client tasks, and logs
      * watchdog stage lines (invisible, COPY LOGS/result.txt).
      */
+    // Round 43: replaces Thread.yield spin in
+    // Minecraft.doLoadLevel (bytecode patch in build.gradle).
+    public static void yieldSleep() {
+        stage("doLoadLevel-wait");
+        try { Thread.sleep(50L); }
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     private static void serviceWorldLoad() {
         long nowMs = System.currentTimeMillis();
         stage("world-load-service");
@@ -2326,9 +2336,18 @@ public final class Step7Sections {
             // before ConfirmScreen appeared; gating Proceed
             // again held the tap invisibly for another 20s
             // (XR: Proceed did nothing). Dispatch now.
+            // Round 43: watchdog Dec 31 showed main spinning
+            // in Minecraft.doLoadLevel Thread.yield for 75s+
+            // on ProgressScreen while ModelManager heavy
+            // prepare + 5 DataFixerUpper bootstrap workers
+            // saturated the A12. Dispatching after only 5s
+            // made world load compete with heavy restore.
+            // Hold the tap (buttons stay alive, waiting log
+            // every 5s) until heavy restore actually finishes,
+            // max 180s, then dispatch anyway.
             if (heavyRestoreFuture != null
                     && !"ConfirmScreen".equals(worldLoadFrom)
-                    && nowMs - worldLoadStartMs < 5000L) {
+                    && nowMs - worldLoadStartMs < 180000L) {
                 pumpHeavyRestore();
                 return;
             }

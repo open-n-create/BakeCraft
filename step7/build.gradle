@@ -991,6 +991,20 @@ class RewriteMethodVisitor extends MethodVisitor {
             }
             return
         }
+        // Round 43: Minecraft.doLoadLevel spins Thread.yield
+        // on main while the integrated server prepares.
+        // Watchdog Dec 31: main yield-spinning 75s+ on
+        // ProgressScreen, starving ModelManager/DFU workers
+        // on the A12. Sleep 50ms instead of spinning.
+        if (className == 'net/minecraft/client/Minecraft' &&
+                opcode == Opcodes.INVOKESTATIC &&
+                owner == 'java/lang/Thread' && name == 'yield' &&
+                desc == '()V') {
+            super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                'local/bakecraft/step7/Step7Sections',
+                'yieldSleep', '()V', false)
+            return
+        }
         // Round 32: RoboVM rt Exception lacks the Java 7
         // (String,Throwable,boolean,boolean) ctor. XR Create tap
         // reached makeServerStem -> Commands -> Brigadier
