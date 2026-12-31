@@ -328,7 +328,8 @@ public final class Step7Sections {
                                 + " heavy=" + heavyRestoreState
                                 + " running=" + worldLoadRunning
                                 + " threadStarted="
-                                + worldLoadThreadStarted + "\n");
+                                + worldLoadThreadStarted
+                                + diag() + "\n");
                     }
                 }
             }
@@ -1936,6 +1937,23 @@ public final class Step7Sections {
         } catch (Throwable t) {
             return "err:" + t;
         }
+    }
+
+    private static String diag() {
+        Runtime r = Runtime.getRuntime();
+        long used = (r.totalMemory() - r.freeMemory()) / 1048576L;
+        long total = r.totalMemory() / 1048576L;
+        String prog = "";
+        try {
+            if (minecraft != null && minecraft.screen != null) {
+                java.lang.reflect.Field f = minecraft.screen
+                        .getClass().getDeclaredField("progress");
+                f.setAccessible(true);
+                prog = " progress=" + f.get(minecraft.screen);
+            }
+        } catch (Throwable ignored) {}
+        return " memUsedMB=" + used + " memTotalMB=" + total
+                + " threads=" + Thread.activeCount() + prog;
     }
 
     private static long memFreeMb() {
