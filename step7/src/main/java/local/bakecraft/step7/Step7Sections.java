@@ -2342,12 +2342,16 @@ public final class Step7Sections {
             // prepare + 5 DataFixerUpper bootstrap workers
             // saturated the A12. Dispatching after only 5s
             // made world load compete with heavy restore.
-            // Hold the tap (buttons stay alive, waiting log
-            // every 5s) until heavy restore actually finishes,
-            // max 180s, then dispatch anyway.
+            // Hold the tap until heavy restore finishes, but
+            // round 44 XR proved ModelManager prepare does
+            // not finish within 120s on the A12 (gate held,
+            // input dropped, still incomplete). Cap gate at
+            // 30s head start, then dispatch anyway; repeat
+            // input is dropped while waiting (round 44) and
+            // doLoadLevel sleeps instead of spinning.
             if (heavyRestoreFuture != null
                     && !"ConfirmScreen".equals(worldLoadFrom)
-                    && nowMs - worldLoadStartMs < 180000L) {
+                    && nowMs - worldLoadStartMs < 30000L) {
                 pumpHeavyRestore();
                 return;
             }
