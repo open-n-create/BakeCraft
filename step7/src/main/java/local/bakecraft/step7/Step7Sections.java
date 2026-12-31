@@ -1965,9 +1965,27 @@ public final class Step7Sections {
                         : player.getClass().getSimpleName());
             }
         } catch (Throwable ignored) {}
+        String tops = "";
+        try {
+            StringBuilder sb = new StringBuilder(" tops=[");
+            for (java.util.Map.Entry<Thread, StackTraceElement[]> e
+                    : Thread.getAllStackTraces().entrySet()) {
+                String n = e.getKey().getName();
+                if (n.contains("Server") || n.contains("Worker")
+                        || n.contains("IO-Worker")) {
+                    StackTraceElement[] st = e.getValue();
+                    sb.append(n).append('=')
+                      .append(st.length == 0 ? "idle"
+                              : st[0].getClassName() + "."
+                              + st[0].getMethodName())
+                      .append(';');
+                }
+            }
+            tops = sb.append(']').toString();
+        } catch (Throwable ignored) {}
         return " memUsedMB=" + used + " memTotalMB=" + total
                 + " threads=" + Thread.activeCount() + prog + lvl
-                + " " + heavyProgress();
+                + " " + heavyProgress() + tops;
     }
 
     private static long memFreeMb() {
