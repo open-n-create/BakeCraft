@@ -34,9 +34,16 @@ public final class DesktopMain {
             t.printStackTrace(out);
             System.exit(1);
         }
-        VanillaSections.runAll(progress);
-        TitleSections.runAll(progress);
-        Step7Sections.runAll(progress);
+        try {
+            VanillaSections.runAll(progress);
+            TitleSections.runAll(progress);
+            Step7Sections.runAll(progress);
+        } catch (Throwable t) {
+            out.println("FAIL desktop sections runAll");
+            t.printStackTrace(out);
+            out.flush();
+            System.exit(1);
+        }
         // Round 10 async init: pump like XR frames until settled.
         try {
             long deadline = System.currentTimeMillis() + 120000L;
