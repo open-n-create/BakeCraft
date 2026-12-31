@@ -2544,6 +2544,10 @@ public final class Step7Sections {
                         .getField("options").get(minecraft);
                 opts.getClass().getField("renderDistance")
                         .setInt(opts, 2);
+                // Round 61: mipmaps off, atlas memory cut.
+                try { opts.getClass().getField("mipmapLevels")
+                        .setInt(opts, 0); } catch (Throwable ignored) {}
+                System.gc();
                 if (progress != null) progress.line(
                         "world-load renderDistance=2\n");
             } catch (Throwable ignored) {}
