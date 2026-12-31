@@ -231,6 +231,8 @@ public final class Step7Sections {
     // events; other buttons dispatch normally while waiting,
     // and navigating away cancels the pending load.
     private static java.util.List<double[]> heldWorldStartEvents;
+    private static double worldLoadPressGuiX;
+    private static double worldLoadPressGuiY;
     private static volatile long worldLoadDoneMs;
     private static boolean watchdogStarted;
     private static long lastSlowTaskLogMs;
@@ -2361,7 +2363,12 @@ public final class Step7Sections {
                     + " anyway heavy=" + heavyRestoreState
                     + "\n");
             worldLoadThreadStarted = true;
-            GLFW.requeueFront(heldWorldStartEvents);
+            // Round 51: held inject events drained on the
+            // world-load thread never land (XR round 45:
+            // dispatch done 805ms, still CreateWorldScreen;
+            // desktop inject same). Drop held events, call
+            // screen.mouseClicked directly like desktop
+            // fallback that reached LevelLoadingScreen.
             heldWorldStartEvents = null;
             if (progress != null) progress.line(
                     "world-load stage=dispatch from="
@@ -2374,9 +2381,18 @@ public final class Step7Sections {
             Thread t = new Thread(new Runnable() {
                 public void run() {
                     try {
-                        GLFW.drainInjected();
-                        worldLoadFailure =
-                                GLFW.takeInjectFailure();
+                        Screen s = minecraft.screen;
+                        boolean hit = s != null
+                            && s.mouseClicked(
+                                worldLoadPressGuiX,
+                                worldLoadPressGuiY, 0);
+                        if (progress != null) progress.line(
+                            "world-load direct mouseClicked"
+                            + " x=" + worldLoadPressGuiX
+                            + " y=" + worldLoadPressGuiY
+                            + " hit=" + hit
+                            + " screen=" + screenName()
+                            + "\n");
                     } catch (Throwable th) {
                         worldLoadFailure = th;
                     }
@@ -2449,6 +2465,12 @@ public final class Step7Sections {
             watchdogAppend("world-load start at "
                     + worldLoadStartMs + " from=" + beforeInput
                     + " heavy=" + heavyRestoreState + "\n");
+            double[] wp = GLFW.peekInjectPress();
+            double ws = minecraft.getWindow().getGuiScale();
+            if (wp != null && ws > 0) {
+                worldLoadPressGuiX = wp[0] / ws;
+                worldLoadPressGuiY = wp[1] / ws;
+            }
             heldWorldStartEvents = GLFW.takeInjectQueue();
             serviceWorldLoad();
         }
