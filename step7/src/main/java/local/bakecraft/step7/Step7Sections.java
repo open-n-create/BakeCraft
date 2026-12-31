@@ -187,6 +187,7 @@ public final class Step7Sections {
         }
         return sb.append(']').toString();
     }
+    private static volatile boolean fontRefreshed;
     private static volatile boolean worldLoadRunning;
     private static volatile boolean worldLoadDone;
     private static volatile Throwable worldLoadFailure;
@@ -2424,6 +2425,34 @@ public final class Step7Sections {
         // doLoadLevel, Item/Block gated, memory 1.46GB.
         // Pump apply on main while waiting server.
         try { pumpHeavyRestore(); } catch (Throwable ignored) {}
+        // Round 60 font: heavy TextureManager reload kills
+        // font atlas, loading text invisible. Once heavy
+        // done, re-register proven + fresh font.
+        if (!fontRefreshed && "done".equals(heavyRestoreState)) {
+            fontRefreshed = true;
+            try {
+                registerProvenTextures();
+                Object fm = findFieldOfType(minecraft,
+                        "net.minecraft.client.gui.font.FontManager");
+                if (fm != null) {
+                    Font fresh = ((FontManager) fm).createFont();
+                    java.lang.reflect.Field ff =
+                            Minecraft.class.getField("font");
+                    ff.setAccessible(true);
+                    try {
+                        java.lang.reflect.Field mod =
+                                java.lang.reflect.Field.class
+                                        .getDeclaredField("modifiers");
+                        mod.setAccessible(true);
+                        mod.setInt(ff, ff.getModifiers()
+                                & ~java.lang.reflect.Modifier.FINAL);
+                    } catch (Throwable ignored) {}
+                    ff.set(minecraft, fresh);
+                }
+                if (progress != null) progress.line(
+                        "world-load font refreshed\n");
+            } catch (Throwable ignored) {}
+        }
         try { Thread.sleep(50L); }
         catch (InterruptedException e) {
             Thread.currentThread().interrupt();
