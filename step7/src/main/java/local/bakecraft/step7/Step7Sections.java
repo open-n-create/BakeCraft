@@ -2458,15 +2458,22 @@ public final class Step7Sections {
         // and navigating away cancels the pending load.
         boolean waitingForHeavy = worldLoadRunning
                 && !worldLoadThreadStarted;
-        if (waitingForHeavy && GLFW.injectQueueSize() > 0
-                && isWorldStartTap(beforeInput)) {
-            GLFW.dropFirstPress();
+        // Round 44: watchdog Dec 31 round 43 proved a repeat
+        // Create press still reached drainInjected on main
+        // while waiting (stack: renderScreen drainInjected ->
+        // MouseHandler -> CreateWorldScreen.onCreate ->
+        // doLoadLevel freeze), despite dropFirstPress. While
+        // waiting for heavy, dispatch NO input at all: drop
+        // queued events, keep rendering + COPY LOGS alive.
+        // Gate is max 180s and waiting logs every 5s.
+        if (waitingForHeavy && GLFW.injectQueueSize() > 0) {
+            GLFW.takeInjectQueue();
             if (progress != null) progress.line(
-                    "world-load repeat tap dropped screen="
-                    + beforeInput + " heavy="
+                    "world-load input dropped while waiting"
+                    + " screen=" + beforeInput + " heavy="
                     + heavyRestoreState + "\n");
         }
-        if (!worldLoadRunning || waitingForHeavy) {
+        if (!worldLoadRunning) {
         GLFW.drainInjected();
         Throwable injectFail = GLFW.takeInjectFailure();
         if (injectFail != null) {
@@ -2524,7 +2531,8 @@ public final class Step7Sections {
         // an overlay is up. Without this the real TitleScreen
         // renders but Singleplayer taps do nothing (desktop
         // round 8: tap -> TitleScreen).
-        if (!worldLoadThreadStarted) pumpClientTasks(8L, "frame");
+        if (!worldLoadThreadStarted && !waitingForHeavy)
+            pumpClientTasks(8L, "frame");
         long nowMs = System.currentTimeMillis();
         if (nowMs - lastScreenTickMs >= 50L) {
             lastScreenTickMs = nowMs;
