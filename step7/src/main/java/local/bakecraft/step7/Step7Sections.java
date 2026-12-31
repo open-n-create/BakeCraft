@@ -2278,6 +2278,78 @@ public final class Step7Sections {
     // Minecraft.doLoadLevel (bytecode patch in build.gradle).
     public static int processorCount() { return 3; }
 
+    // Round 55: Java 8 unsigned helpers missing in rt.
+    // Chunk gen BitStorage.cellIndex crashed on
+    // Integer.toUnsignedLong.
+    public static long intToUnsignedLong(int x) {
+        return x & 0xffffffffL;
+    }
+    public static String intToUnsignedString(int x) {
+        return Long.toString(x & 0xffffffffL);
+    }
+    public static String intToUnsignedString(int x, int radix) {
+        return Long.toString(x & 0xffffffffL, radix);
+    }
+    public static int intParseUnsignedInt(String s) {
+        long v = Long.parseLong(s);
+        if (v < 0 || v > 0xffffffffL)
+            throw new NumberFormatException(s);
+        return (int) v;
+    }
+    public static int intParseUnsignedInt(String s, int radix) {
+        long v = Long.parseLong(s, radix);
+        if (v < 0 || v > 0xffffffffL)
+            throw new NumberFormatException(s);
+        return (int) v;
+    }
+    public static int intDivideUnsigned(int a, int b) {
+        return (int) ((a & 0xffffffffL) / (b & 0xffffffffL));
+    }
+    public static int intRemainderUnsigned(int a, int b) {
+        return (int) ((a & 0xffffffffL) % (b & 0xffffffffL));
+    }
+    public static int intCompareUnsigned(int a, int b) {
+        long x = a & 0xffffffffL, y = b & 0xffffffffL;
+        return x < y ? -1 : (x == y ? 0 : 1);
+    }
+    public static String longToUnsignedString(long x) {
+        if (x >= 0) return Long.toString(x);
+        long q = (x >>> 1) / 5, r = x - q * 10;
+        return Long.toString(q) + Long.toString(r);
+    }
+    public static String longToUnsignedString(long x, int radix) {
+        if (x >= 0) return Long.toString(x, radix);
+        long q = (x >>> 1) / (radix >>> 1);
+        if (radix % 2 == 1) q = (x - radix) / radix;
+        long r = x - q * radix;
+        return Long.toString(q, radix) + Long.toString(r, radix);
+    }
+    public static long longParseUnsignedLong(String s) {
+        return longParseUnsignedLong(s, 10);
+    }
+    public static long longParseUnsignedLong(String s, int radix) {
+        long v = 0;
+        for (int i = 0; i < s.length(); i++) {
+            int d = Character.digit(s.charAt(i), radix);
+            if (d < 0) throw new NumberFormatException(s);
+            v = v * radix + d;
+        }
+        return v;
+    }
+    public static long longDivideUnsigned(long a, long b) {
+        if (b < 0) return a < 0 && a >= b ? 1 : 0;
+        if (a >= 0) return a / b;
+        long q = ((a >>> 1) / b) << 1;
+        long r = a - q * b;
+        return r < 0 || r >= b ? q + 1 : q;
+    }
+    public static long longRemainderUnsigned(long a, long b) {
+        return a - longDivideUnsigned(a, b) * b;
+    }
+    public static int longCompareUnsigned(long a, long b) {
+        return a == b ? 0 : ((a < b) ^ (a < 0) ^ (b < 0) ? -1 : 1);
+    }
+
     // Round 54: RoboVM rt has no RSA KeyPairGenerator.
     // IntegratedServer.initServer crashes generating
     // its login-encryption keypair. Singleplayer never

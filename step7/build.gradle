@@ -1028,6 +1028,36 @@ class RewriteMethodVisitor extends MethodVisitor {
                 'fakeKeyPair', '()Ljava/security/KeyPair;', false)
             return
         }
+        // Round 55: Java 8 unsigned helpers missing.
+        if (opcode == Opcodes.INVOKESTATIC &&
+                (owner == 'java/lang/Integer' ||
+                 owner == 'java/lang/Long')) {
+            def unsigned = [
+                'java/lang/Integer': [
+                    'toUnsignedLong(I)J': 'intToUnsignedLong',
+                    'toUnsignedString(I)Ljava/lang/String;': 'intToUnsignedString',
+                    'toUnsignedString(II)Ljava/lang/String;': 'intToUnsignedString',
+                    'parseUnsignedInt(Ljava/lang/String;)I': 'intParseUnsignedInt',
+                    'parseUnsignedInt(Ljava/lang/String;I)I': 'intParseUnsignedInt',
+                    'divideUnsigned(II)I': 'intDivideUnsigned',
+                    'remainderUnsigned(II)I': 'intRemainderUnsigned',
+                    'compareUnsigned(II)I': 'intCompareUnsigned'],
+                'java/lang/Long': [
+                    'toUnsignedString(J)Ljava/lang/String;': 'longToUnsignedString',
+                    'toUnsignedString(JI)Ljava/lang/String;': 'longToUnsignedString',
+                    'parseUnsignedLong(Ljava/lang/String;)J': 'longParseUnsignedLong',
+                    'parseUnsignedLong(Ljava/lang/String;I)J': 'longParseUnsignedLong',
+                    'divideUnsigned(JJ)J': 'longDivideUnsigned',
+                    'remainderUnsigned(JJ)J': 'longRemainderUnsigned',
+                    'compareUnsigned(JJ)I': 'longCompareUnsigned']]
+            String helper = unsigned[owner][name + desc]
+            if (helper != null) {
+                super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                    'local/bakecraft/step7/Step7Sections',
+                    helper, desc, false)
+                return
+            }
+        }
         // Round 32: RoboVM rt Exception lacks the Java 7
         // (String,Throwable,boolean,boolean) ctor. XR Create tap
         // reached makeServerStem -> Commands -> Brigadier
