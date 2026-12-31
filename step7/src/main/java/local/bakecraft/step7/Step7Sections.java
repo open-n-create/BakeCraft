@@ -2721,10 +2721,24 @@ public final class Step7Sections {
                     int hei = widgetInt(w, "height");
                     double px = (x + wid / 2) * scale;
                     double py = (y + hei / 2) * scale;
+                    String active = "?";
+                    try {
+                        active = String.valueOf(widgetInt(w,
+                                "active"));
+                    } catch (Throwable ignored3) {
+                        try {
+                            java.lang.reflect.Field af =
+                                    w.getClass().getField("active");
+                            active = String.valueOf(
+                                    af.getBoolean(w));
+                        } catch (Throwable ignored4) {}
+                    }
                     if (progress != null) progress.line(
                             "desktop tap button '" + text
                             + "' msg=" + msg + " at=" + px
-                            + "," + py + " screen="
+                            + "," + py + " gui=" + (x + wid / 2)
+                            + "," + (y + hei / 2)
+                            + " active=" + active + " screen="
                             + screenName() + "\n");
                     GLFW.injectMouseButton(0, GLFW.GLFW_PRESS,
                             px, py);
