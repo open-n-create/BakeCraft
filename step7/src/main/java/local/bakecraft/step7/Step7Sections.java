@@ -143,6 +143,11 @@ public final class Step7Sections {
             heavyApplyDone =
             new java.util.concurrent.atomic.AtomicInteger();
     private static int heavyListenerTotal;
+    private static final java.util.Map<String,
+            CompletableFuture<?>> heavyFutures =
+            java.util.Collections.synchronizedMap(
+                    new java.util.LinkedHashMap<String,
+                            CompletableFuture<?>>());
     public static String heavyProgress() {
         return "heavyPrepare=" + heavyPrepareDone.size()
                 + "/" + heavyListenerTotal
@@ -151,7 +156,8 @@ public final class Step7Sections {
                 + " heavyApplyQueue=" + heavyApplyQueue.size()
                 + " heavyFutureDone="
                 + (heavyRestoreFuture != null
-                        && heavyRestoreFuture.isDone());
+                        && heavyRestoreFuture.isDone())
+                + " heavyIncomplete=" + heavyIncomplete();
     }
     // Round 34: Proceed/Create/Play froze XR — integrated
     // server start (makeServerStem -> prepareLevel) ran
@@ -160,6 +166,18 @@ public final class Step7Sections {
     // (SelectWorld list proved level.dat written). Dispatch
     // world-start taps on a daemon thread; render loop draws
     // a loading screen + watchdog stage logs meanwhile.
+    private static String heavyIncomplete() {
+        StringBuilder sb = new StringBuilder("[");
+        synchronized (heavyFutures) {
+            for (java.util.Map.Entry<String,
+                    CompletableFuture<?>> e
+                    : heavyFutures.entrySet()) {
+                if (!e.getValue().isDone())
+                    sb.append(e.getKey()).append(',');
+            }
+        }
+        return sb.append(']').toString();
+    }
     private static volatile boolean worldLoadRunning;
     private static volatile boolean worldLoadDone;
     private static volatile Throwable worldLoadFailure;
@@ -1964,13 +1982,79 @@ public final class Step7Sections {
                     heavyApplyQueue.add(r);
                 }
             };
-            heavyRestoreFuture =
-                    ((SimpleReloadableResourceManager) rm).reload(
-                            background, apply, packs,
-                            java.util.concurrent.CompletableFuture
-                                    .completedFuture(
-                                            net.minecraft.util.Unit
-                                                    .INSTANCE));
+            // Round 37b: vanilla SimpleReloadableResourceManager
+            // barrier never released heavy apply (desktop run
+            // 114: all 19 prepare done, light apply ran, heavy
+            // apply queue stayed empty 128s, future never done).
+            // Orchestrate listeners ourselves: immediate barrier,
+            // apply enqueued per listener as its prepare finishes,
+            // manual completion count (no allOf/barrier chain).
+            // Set packs field like vanilla reload() would.
+            for (Class c = rm.getClass(); c != null;
+                    c = c.getSuperclass()) {
+                for (java.lang.reflect.Field f
+                        : c.getDeclaredFields()) {
+                    if (java.lang.reflect.Modifier.isStatic(
+                            f.getModifiers())) continue;
+                    f.setAccessible(true);
+                    Object v = f.get(rm);
+                    if (v instanceof List && !((List) v).isEmpty()
+                            && ((List) v).get(0)
+                                    instanceof PackResources) {
+                        f.set(rm, packs);
+                    }
+                }
+            }
+            final CompletableFuture<Void> allDone =
+                    new CompletableFuture<Void>();
+            heavyRestoreFuture = allDone;
+            final java.util.concurrent.atomic.AtomicInteger
+                    remaining =
+                    new java.util.concurrent.atomic
+                            .AtomicInteger(listeners.size());
+            final java.util.concurrent.atomic.AtomicReference
+                    <Throwable> firstFailure =
+                    new java.util.concurrent.atomic
+                            .AtomicReference<Throwable>();
+            ProfilerFiller profiler =
+                    net.minecraft.util.profiling
+                            .InactiveProfiler.INSTANCE;
+            PreparableReloadListener.PreparationBarrier immediate =
+                    new PreparableReloadListener
+                            .PreparationBarrier() {
+                        public <T> CompletableFuture<T> wait(
+                                T result) {
+                            return CompletableFuture
+                                    .completedFuture(result);
+                        }
+                    };
+            int idx = 0;
+            for (Object lo : listeners) {
+                final String lname = listenerName(lo) + "#"
+                        + (idx++);
+                CompletableFuture<Void> lf;
+                try {
+                    lf = ((PreparableReloadListener) lo).reload(
+                            immediate, (ResourceManager) rm,
+                            profiler, profiler, background, apply);
+                } catch (Throwable t) {
+                    lf = new CompletableFuture<Void>();
+                    lf.completeExceptionally(t);
+                }
+                if (lf == null)
+                    lf = CompletableFuture.completedFuture(null);
+                heavyFutures.put(lname, lf);
+                lf.whenComplete((v, th) -> {
+                    if (th != null)
+                        firstFailure.compareAndSet(null, th);
+                    if (remaining.decrementAndGet() == 0) {
+                        Throwable f = firstFailure.get();
+                        if (f != null)
+                            allDone.completeExceptionally(f);
+                        else allDone.complete(null);
+                    }
+                });
+            }
             heavyRestoreState = "running added=" + added
                     + " listeners=" + listeners.size();
             if (progress != null) progress.line(
@@ -1987,7 +2071,8 @@ public final class Step7Sections {
     }
 
     private static void pumpHeavyRestore() {
-        if (heavyRestoreFuture == null) return;
+        if (heavyRestoreFuture == null
+                && heavyApplyQueue.isEmpty()) return;
         // Round 37: budgeted apply pump (8ms/frame, at least
         // one task). Round 36's 1 task/frame at ~10 FPS meant
         // hundreds of apply tasks took minutes.
@@ -2013,7 +2098,9 @@ public final class Step7Sections {
                     + " queue=" + heavyApplyQueue.size() + "\n");
             stage("heavy-apply-done");
         }
-        if (heavyRestoreFuture.isDone()) {
+        if (heavyRestoreFuture != null
+                && heavyRestoreFuture.isDone()
+                && heavyApplyQueue.isEmpty()) {
             long ms = System.currentTimeMillis()
                     - heavyRestoreStartMs;
             if (heavyRestoreFuture
