@@ -1323,6 +1323,32 @@ class RewriteVisitor extends ClassVisitor {
             }
             return null
         }
+        // Round 42 fix: lifecycle patch must run before the
+        // normal method visitor is created. Creating mv first
+        // and then a second visitor for the same method left
+        // an empty duplicate method (ClassFormatError: Absent
+        // Code attribute in Lifecycle, run #126 desktop).
+        // Clear abstract/native so interface lifecycle()
+        // declarations also get the stable body.
+        boolean lifecyclePatch =
+            (name == 'lifecycle' || name == 'experimental') &&
+            desc == '()Lcom/mojang/serialization/Lifecycle;'
+        if (lifecyclePatch) {
+            int patchedAccess = access & ~Opcodes.ACC_ABSTRACT & ~Opcodes.ACC_NATIVE
+            MethodVisitor mv2 = super.visitMethod(patchedAccess, name, desc, signature, exceptions)
+            if (mv2 != null) {
+                mv2.visitCode()
+                mv2.visitMethodInsn(Opcodes.INVOKESTATIC,
+                    'com/mojang/serialization/Lifecycle',
+                    'stable',
+                    '()Lcom/mojang/serialization/Lifecycle;',
+                    false)
+                mv2.visitInsn(Opcodes.ARETURN)
+                mv2.visitMaxs(1, 4)
+                mv2.visitEnd()
+            }
+            return null
+        }
         MethodVisitor mv = super.visitMethod(access, name, desc, signature, exceptions)
         if (mv == null) return null
         // Round 20: XR sync filled our holder (+79 biomes) but
@@ -1339,24 +1365,6 @@ class RewriteVisitor extends ClassVisitor {
         // holder/settings/registry must return stable so
         // CreateWorldScreen skips ConfirmScreen straight to
         // vanilla loading. Brandon direction fix at source.
-        boolean lifecyclePatch =
-            (name == 'lifecycle' || name == 'experimental') &&
-            desc == '()Lcom/mojang/serialization/Lifecycle;'
-        if (lifecyclePatch) {
-            MethodVisitor mv2 = super.visitMethod(access, name, desc, signature, exceptions)
-            if (mv2 != null) {
-                mv2.visitCode()
-                mv2.visitMethodInsn(Opcodes.INVOKESTATIC,
-                    'com/mojang/serialization/Lifecycle',
-                    'stable',
-                    '()Lcom/mojang/serialization/Lifecycle;',
-                    false)
-                mv2.visitInsn(Opcodes.ARETURN)
-                mv2.visitMaxs(1, 4)
-                mv2.visitEnd()
-            }
-            return null
-        }
         boolean holderReturn =
             (className == 'net/minecraft/core/RegistryAccess' &&
              name == 'builtin' &&
