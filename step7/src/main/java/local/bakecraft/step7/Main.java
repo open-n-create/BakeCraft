@@ -71,6 +71,18 @@ import java.io.FileWriter;
  * proven AOT on device (once Brandon's XR run says so).
  */
 public class Main extends UIApplicationDelegateAdapter {
+    private static Main instance;
+    // Round 56: vanilla runTick during doLoadLevel renders
+    // LevelLoadingScreen nested inside our GLK draw, which
+    // never returns to present. Present renderbuffer
+    // directly on glfwSwapBuffers.
+    public static void present() {
+        if (instance != null && instance.glContext != null) {
+            try {
+                instance.glContext.presentRenderbuffer(0x8D41);
+            } catch (Throwable ignored) {}
+        }
+    }
     private UIWindow window;
     private ChunkViewController viewController;
     private GLKViewControllerDelegateAdapter updateDelegate;
@@ -776,6 +788,7 @@ public class Main extends UIApplicationDelegateAdapter {
 
     @Override
     public boolean didFinishLaunching(UIApplication app, UIApplicationLaunchOptions opts) {
+        instance = this;
         // LWJGL-shaped startup, exactly like Minecraft's MainWindow setup
         GLFW.glfwInit();
         GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MAJOR, 3);

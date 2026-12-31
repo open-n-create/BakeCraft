@@ -216,7 +216,12 @@ public final class GLFW {
     public static void glfwSetWindowShouldClose(long window, boolean v) { shouldClose = v; }
     public static void glfwPollEvents() {}
     public static void glfwWaitEventsTimeout(double timeout) {}
-    public static void glfwSwapBuffers(long window) {}
+    public static void glfwSwapBuffers(long window) {
+        try {
+            Class.forName("local.bakecraft.step7.Main")
+                    .getMethod("present").invoke(null);
+        } catch (Throwable ignored) {}
+    }
     public static double glfwGetTime() { return System.nanoTime() / 1.0e9 - startSeconds; }
     public static void glfwSetWindowTitle(long window, CharSequence t) { title = t == null ? "" : t.toString(); }
     public static String getTitle() { return title; }
