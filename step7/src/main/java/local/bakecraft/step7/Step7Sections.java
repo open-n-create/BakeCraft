@@ -2278,6 +2278,24 @@ public final class Step7Sections {
     // Minecraft.doLoadLevel (bytecode patch in build.gradle).
     public static int processorCount() { return 3; }
 
+    // Round 54: RoboVM rt has no RSA KeyPairGenerator.
+    // IntegratedServer.initServer crashes generating
+    // its login-encryption keypair. Singleplayer never
+    // uses it; return a stub pair.
+    public static java.security.KeyPair fakeKeyPair() {
+        java.security.PublicKey pub = new java.security.PublicKey() {
+            public String getAlgorithm() { return "RSA"; }
+            public String getFormat() { return "X.509"; }
+            public byte[] getEncoded() { return new byte[0]; }
+        };
+        java.security.PrivateKey priv = new java.security.PrivateKey() {
+            public String getAlgorithm() { return "RSA"; }
+            public String getFormat() { return "PKCS#8"; }
+            public byte[] getEncoded() { return new byte[0]; }
+        };
+        return new java.security.KeyPair(pub, priv);
+    }
+
     public static void yieldSleep() {
         stage("doLoadLevel-wait");
         try { Thread.sleep(50L); }

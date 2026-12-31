@@ -1018,6 +1018,16 @@ class RewriteMethodVisitor extends MethodVisitor {
                 'processorCount', '()I', false)
             return
         }
+        // Round 54: no RSA provider in RoboVM rt, server
+        // keypair generation crashes integrated server.
+        if (opcode == Opcodes.INVOKESTATIC &&
+                owner == 'net/minecraft/util/Crypt' &&
+                name == 'generateKeyPair') {
+            super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                'local/bakecraft/step7/Step7Sections',
+                'fakeKeyPair', '()Ljava/security/KeyPair;', false)
+            return
+        }
         // Round 32: RoboVM rt Exception lacks the Java 7
         // (String,Throwable,boolean,boolean) ctor. XR Create tap
         // reached makeServerStem -> Commands -> Brigadier
