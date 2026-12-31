@@ -1333,6 +1333,34 @@ class RewriteVisitor extends ClassVisitor {
         // every holder at the source: wrap those three methods
         // so the returned/filled holder is synced from the
         // direct BuiltinRegistries before any caller reads it.
+        // Round 41: Experimental Proceed persists XR despite
+        // reflection markStable (final lifecycle field / AOT).
+        // Vanilla builtin world is stable; lifecycle() on
+        // holder/settings/registry must return stable so
+        // CreateWorldScreen skips ConfirmScreen straight to
+        // vanilla loading. Brandon direction fix at source.
+        boolean lifecyclePatch =
+            name == 'lifecycle' &&
+            desc == '()Lcom/mojang/serialization/Lifecycle;' &&
+            (className == 'net/minecraft/core/RegistryAccess$RegistryHolder' ||
+             className == 'net/minecraft/world/level/levelgen/WorldGenSettings' ||
+             className == 'net/minecraft/core/MappedRegistry' ||
+             className == 'net/minecraft/core/Registry')
+        if (lifecyclePatch) {
+            MethodVisitor mv2 = super.visitMethod(access, name, desc, signature, exceptions)
+            if (mv2 != null) {
+                mv2.visitCode()
+                mv2.visitMethodInsn(Opcodes.INVOKESTATIC,
+                    'com/mojang/serialization/Lifecycle',
+                    'stable',
+                    '()Lcom/mojang/serialization/Lifecycle;',
+                    false)
+                mv2.visitInsn(Opcodes.ARETURN)
+                mv2.visitMaxs(1, 4)
+                mv2.visitEnd()
+            }
+            return null
+        }
         boolean holderReturn =
             (className == 'net/minecraft/core/RegistryAccess' &&
              name == 'builtin' &&
