@@ -380,7 +380,7 @@ public final class DesktopMain {
                                     "Create New World");
                         }
                         long end = System.currentTimeMillis()
-                                + 90000L;
+                                + 15000L;
                         String last = "";
                         while (System.currentTimeMillis() < end) {
                             String now = Step7Sections.screenName();
@@ -493,8 +493,19 @@ public final class DesktopMain {
                 }, "desktop-direct-create-logger");
                 logger.setDaemon(true);
                 logger.start();
-                boolean clicked =
-                        Step7Sections.desktopDirectClickCreate();
+                boolean clicked = false;
+                try {
+                    clicked = Step7Sections
+                            .desktopDirectClickCreate();
+                } catch (Throwable t) {
+                    // Run 134: direct click reached
+                    // GenericDirtMessageScreen, no Confirm,
+                    // then desktop OOM in DFU/server stem.
+                    // Named evidence, not a pre-flight failure.
+                    out.println("desktop direct-create failure "
+                            + t + " screen="
+                            + Step7Sections.screenName());
+                }
                 out.println("desktop direct-create clicked="
                         + clicked + " screen="
                         + Step7Sections.screenName());
