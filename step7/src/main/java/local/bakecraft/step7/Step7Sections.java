@@ -2276,6 +2276,8 @@ public final class Step7Sections {
      */
     // Round 43: replaces Thread.yield spin in
     // Minecraft.doLoadLevel (bytecode patch in build.gradle).
+    public static int processorCount() { return 3; }
+
     public static void yieldSleep() {
         stage("doLoadLevel-wait");
         try { Thread.sleep(50L); }

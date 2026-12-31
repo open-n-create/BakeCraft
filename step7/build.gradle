@@ -1005,6 +1005,19 @@ class RewriteMethodVisitor extends MethodVisitor {
                 'yieldSleep', '()V', false)
             return
         }
+        // Round 53: XR ProgressScreen stall, 5 Worker-
+        // Bootstrap DFU threads + ModelManager saturate
+        // A12, server stem never ready. Cap vanilla
+        // executor sizing at 3 processors.
+        if (opcode == Opcodes.INVOKEVIRTUAL &&
+                owner == 'java/lang/Runtime' &&
+                name == 'availableProcessors' && desc == '()I') {
+            super.visitInsn(Opcodes.POP)
+            super.visitMethodInsn(Opcodes.INVOKESTATIC,
+                'local/bakecraft/step7/Step7Sections',
+                'processorCount', '()I', false)
+            return
+        }
         // Round 32: RoboVM rt Exception lacks the Java 7
         // (String,Throwable,boolean,boolean) ctor. XR Create tap
         // reached makeServerStem -> Commands -> Brigadier
