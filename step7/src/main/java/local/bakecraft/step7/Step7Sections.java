@@ -2276,7 +2276,7 @@ public final class Step7Sections {
      */
     // Round 43: replaces Thread.yield spin in
     // Minecraft.doLoadLevel (bytecode patch in build.gradle).
-    public static int processorCount() { return 3; }
+    public static int processorCount() { return 2; }
 
     // Round 55: Java 8 unsigned helpers missing in rt.
     // Chunk gen BitStorage.cellIndex crashed on
@@ -2460,9 +2460,9 @@ public final class Step7Sections {
                 Object opts = minecraft.getClass()
                         .getField("options").get(minecraft);
                 opts.getClass().getField("renderDistance")
-                        .setInt(opts, 4);
+                        .setInt(opts, 2);
                 if (progress != null) progress.line(
-                        "world-load renderDistance=4\n");
+                        "world-load renderDistance=2\n");
             } catch (Throwable ignored) {}
             worldLoadThreadStarted = true;
             // Round 51: held inject events drained on the
