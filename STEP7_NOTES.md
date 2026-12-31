@@ -214,3 +214,6 @@ World). World creation/join, sound and auth remain unproven.
 Round 12: listener list-field scoring (XR kept=[] removed=1 vs desktop kept=5 removed=14; field order differs under AOT). Run 53 desktop green, macOS build cancelled in queue; retrigger.
 
 Round 19: proven cube+logo around real TitleScreen (run 71 mac capacity-cancelled, retrigger).
+
+Polish list (Brandon Dec 31, 2026): panorama goes black after ~2s on title; version text bottom corner gains "(modded)" beside 1.16.5. Fix both in polish pass.
+Polish: text boxes (world name etc) do not bring up iOS keyboard, cannot name/enter text. Wire EditBox focus to UIKit keyboard / GLFW char input.

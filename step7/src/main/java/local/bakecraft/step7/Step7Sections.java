@@ -2015,6 +2015,17 @@ public final class Step7Sections {
         try {
             heavyRestoreState = "starting";
             heavyRestoreStartMs = System.currentTimeMillis();
+            // Round 61: set memory options BEFORE ModelManager
+            // stitches/uploads atlas. Setting mipmaps off at
+            // dispatch was too late, atlas already resident.
+            try {
+                Object opts = minecraft.getClass()
+                        .getField("options").get(minecraft);
+                opts.getClass().getField("renderDistance")
+                        .setInt(opts, 2);
+                opts.getClass().getField("mipmapLevels")
+                        .setInt(opts, 0);
+            } catch (Throwable ignored) {}
             Object rm = minecraft.getResourceManager();
             List listeners = findListenersList(rm);
             if (listeners == null)
@@ -2132,6 +2143,14 @@ public final class Step7Sections {
                     });
             int idx = 0;
             for (Object lo : ordered) {
+                // Round 61 font: heavy orchestration reran the
+                // 5 light listeners too. FontManager apply
+                // closed the proven menu font atlas and made a
+                // fresh empty one, loading text invisible.
+                // Only removed/heavy listeners run here.
+                if (lo instanceof LoggingListener
+                        && !((LoggingListener) lo).heavy)
+                    continue;
                 final String lname = (lo instanceof LoggingListener
                         ? ((LoggingListener) lo).name
                         : listenerName(lo)) + "#" + (idx++);
@@ -2425,32 +2444,19 @@ public final class Step7Sections {
         // doLoadLevel, Item/Block gated, memory 1.46GB.
         // Pump apply on main while waiting server.
         try { pumpHeavyRestore(); } catch (Throwable ignored) {}
-        // Round 60 font: heavy TextureManager reload kills
-        // font atlas, loading text invisible. Once heavy
-        // done, re-register proven + fresh font.
+        // Round 61 font: createFont only made a new Font
+        // wrapper over same FontSet, it never re-uploaded
+        // glyphs. Heavy no longer reruns FontManager, so
+        // proven menu atlas stays alive. Just re-register
+        // proven GUI textures after heavy TextureManager.
         if (!fontRefreshed && "done".equals(heavyRestoreState)) {
             fontRefreshed = true;
             try {
                 registerProvenTextures();
-                Object fm = findFieldOfType(minecraft,
-                        "net.minecraft.client.gui.font.FontManager");
-                if (fm != null) {
-                    Font fresh = ((FontManager) fm).createFont();
-                    java.lang.reflect.Field ff =
-                            Minecraft.class.getField("font");
-                    ff.setAccessible(true);
-                    try {
-                        java.lang.reflect.Field mod =
-                                java.lang.reflect.Field.class
-                                        .getDeclaredField("modifiers");
-                        mod.setAccessible(true);
-                        mod.setInt(ff, ff.getModifiers()
-                                & ~java.lang.reflect.Modifier.FINAL);
-                    } catch (Throwable ignored) {}
-                    ff.set(minecraft, fresh);
-                }
                 if (progress != null) progress.line(
-                        "world-load font refreshed\n");
+                        "world-load font preserved width="
+                        + minecraft.font.width("Loading terrain")
+                        + "\n");
             } catch (Throwable ignored) {}
         }
         try { Thread.sleep(50L); }
