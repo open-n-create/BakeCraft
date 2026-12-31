@@ -2276,7 +2276,7 @@ public final class Step7Sections {
      */
     // Round 43: replaces Thread.yield spin in
     // Minecraft.doLoadLevel (bytecode patch in build.gradle).
-    public static int processorCount() { return 2; }
+    public static int processorCount() { return 3; }
 
     // Round 55: Java 8 unsigned helpers missing in rt.
     // Chunk gen BitStorage.cellIndex crashed on
@@ -2445,7 +2445,7 @@ public final class Step7Sections {
             // doLoadLevel sleeps instead of spinning.
             if (heavyRestoreFuture != null
                     && !"ConfirmScreen".equals(worldLoadFrom)
-                    && nowMs - worldLoadStartMs < 75000L) {
+                    && nowMs - worldLoadStartMs < 100000L) {
                 pumpHeavyRestore();
                 return;
             }
