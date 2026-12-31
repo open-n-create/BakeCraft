@@ -2321,8 +2321,14 @@ public final class Step7Sections {
             // on main) must finish before createLevel runs on
             // the world-load thread against the same managers.
             // Round 35 ran both concurrently -> main froze.
+            // Round 39: Proceed must not re-enter the heavy
+            // gate. Create already waited for heavy restore
+            // before ConfirmScreen appeared; gating Proceed
+            // again held the tap invisibly for another 20s
+            // (XR: Proceed did nothing). Dispatch now.
             if (heavyRestoreFuture != null
-                    && nowMs - worldLoadStartMs < 20000L) {
+                    && !"ConfirmScreen".equals(worldLoadFrom)
+                    && nowMs - worldLoadStartMs < 5000L) {
                 pumpHeavyRestore();
                 return;
             }
