@@ -351,6 +351,109 @@ public final class DesktopMain {
                     throw new IllegalStateException(
                             "heavy restore not started " + probe);
             }
+            // Round 46 overnight: Brandon asked runner to open
+            // Singleplayer, click Create, wait, screenshot.
+            // Desktop GL is no-op, screenshot would be fake;
+            // log screen transitions instead. Bounded thread:
+            // doLoadLevel can block its caller, main polls
+            // screen state and exits verdict either way.
+            // Desktop JVM proof only, NOT XR AOT proof.
+            out.println("desktop create-flow start screen="
+                    + Step7Sections.screenName()
+                    + " heavy=" + Step7Sections.heavyRestoreState()
+                    + " " + Step7Sections.heavyProgress());
+            final String[] flowError = new String[1];
+            Thread flow = new Thread(new Runnable() {
+                public void run() {
+                    try {
+                        if ("SelectWorldScreen".equals(
+                                Step7Sections.screenName())) {
+                            Step7Sections.desktopTapButton(
+                                    "Create New World");
+                            Thread.sleep(500L);
+                        }
+                        out.println("desktop create-flow at "
+                                + Step7Sections.screenName());
+                        if ("CreateWorldScreen".equals(
+                                Step7Sections.screenName())) {
+                            Step7Sections.desktopTapButton(
+                                    "Create New World");
+                        }
+                        long end = System.currentTimeMillis()
+                                + 90000L;
+                        String last = "";
+                        while (System.currentTimeMillis() < end) {
+                            String now = Step7Sections.screenName();
+                            if (!now.equals(last)) {
+                                last = now;
+                                out.println(
+                                    "desktop create-flow screen -> "
+                                    + now + " heavy="
+                                    + Step7Sections
+                                        .heavyRestoreState()
+                                    + " worldLoadRunning="
+                                    + Step7Sections
+                                        .worldLoadRunning());
+                                out.flush();
+                            }
+                            if ("ConfirmScreen".equals(now))
+                                throw new IllegalStateException(
+                                    "Experimental ConfirmScreen"
+                                    + " appeared desktop");
+                            if ("ProgressScreen".equals(now)
+                                    || "GenericDirtMessageScreen"
+                                        .equals(now)
+                                    || "none".equals(now)) {
+                                out.println(
+                                    "desktop create-flow reached "
+                                    + now + ", stopping wait");
+                                break;
+                            }
+                            Step7Sections.renderScreen(1.0);
+                            Thread.sleep(250L);
+                        }
+                    } catch (Throwable t) {
+                        flowError[0] = String.valueOf(t);
+                        t.printStackTrace(out);
+                    }
+                }
+            }, "desktop-create-flow");
+            flow.setDaemon(true);
+            flow.start();
+            long flowT0 = System.currentTimeMillis();
+            String lastSeen = "";
+            boolean sawConfirm = false;
+            while (flow.isAlive()
+                    && System.currentTimeMillis() - flowT0
+                        < 100000L) {
+                String now = Step7Sections.screenName();
+                if (!now.equals(lastSeen)) {
+                    lastSeen = now;
+                    out.println("desktop create-flow poll screen="
+                            + now + " elapsedMs="
+                            + (System.currentTimeMillis() - flowT0)
+                            + " heavy="
+                            + Step7Sections.heavyRestoreState()
+                            + " worldLoadRunning="
+                            + Step7Sections.worldLoadRunning());
+                    out.flush();
+                }
+                if ("ConfirmScreen".equals(now)) sawConfirm = true;
+                Thread.sleep(1000L);
+            }
+            out.println("desktop create-flow end alive="
+                    + flow.isAlive() + " screen="
+                    + Step7Sections.screenName()
+                    + " sawConfirm=" + sawConfirm
+                    + " error=" + flowError[0]
+                    + " heavy=" + Step7Sections.heavyRestoreState()
+                    + " " + Step7Sections.heavyProgress()
+                    + " drawCalls="
+                    + org.lwjgl.opengl.GL11.drawCallCount()
+                    + " (desktop GL no-op, no screenshot)");
+            if (sawConfirm)
+                throw new IllegalStateException(
+                        "Experimental ConfirmScreen desktop");
         } catch (Throwable t) {
             out.println("FAIL desktop real screen path");
             t.printStackTrace(out);

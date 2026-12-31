@@ -2666,6 +2666,81 @@ public final class Step7Sections {
                 new File(dir, "level.dat"));
     }
 
+    private static int widgetInt(Object w, String name)
+            throws Exception {
+        for (Class c = w.getClass(); c != null;
+                c = c.getSuperclass()) {
+            try {
+                java.lang.reflect.Field f =
+                        c.getDeclaredField(name);
+                f.setAccessible(true);
+                return f.getInt(w);
+            } catch (NoSuchFieldException ignored) {}
+        }
+        throw new NoSuchFieldException(name);
+    }
+
+    /** Desktop only: tap a button by visible text via GLFW inject. */
+    public static boolean desktopTapButton(String text)
+            throws Exception {
+        if (!minecraftReady() || minecraft.screen == null)
+            return false;
+        double scale = minecraft.getWindow().getGuiScale();
+        for (Class c = minecraft.screen.getClass(); c != null;
+                c = c.getSuperclass()) {
+            for (java.lang.reflect.Field f
+                    : c.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(
+                        f.getModifiers())) continue;
+                f.setAccessible(true);
+                Object v = f.get(minecraft.screen);
+                java.util.List items = v instanceof List
+                        ? (List) v
+                        : java.util.Collections.singletonList(v);
+                for (Object w : items) {
+                    if (w == null) continue;
+                    String msg = null;
+                    try {
+                        Object m = w.getClass().getMethod(
+                                "getMessage").invoke(w);
+                        if (m != null) {
+                            try {
+                                msg = String.valueOf(m.getClass()
+                                        .getMethod("getString")
+                                        .invoke(m));
+                            } catch (Throwable ignored2) {
+                                msg = m.toString();
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                    if (msg == null || !msg.contains(text))
+                        continue;
+                    int x = widgetInt(w, "x");
+                    int y = widgetInt(w, "y");
+                    int wid = widgetInt(w, "width");
+                    int hei = widgetInt(w, "height");
+                    double px = (x + wid / 2) * scale;
+                    double py = (y + hei / 2) * scale;
+                    if (progress != null) progress.line(
+                            "desktop tap button '" + text
+                            + "' msg=" + msg + " at=" + px
+                            + "," + py + " screen="
+                            + screenName() + "\n");
+                    GLFW.injectMouseButton(0, GLFW.GLFW_PRESS,
+                            px, py);
+                    GLFW.injectMouseButton(0, GLFW.GLFW_RELEASE,
+                            px, py);
+                    renderScreen(1.0);
+                    return true;
+                }
+            }
+        }
+        if (progress != null) progress.line(
+                "desktop tap button NOT FOUND '" + text
+                + "' screen=" + screenName() + "\n");
+        return false;
+    }
+
     public static String desktopTapSingleplayer() throws Exception {
         if (!minecraftReady()) return "none";
         // Wait for the initial resource reload / LoadingOverlay
