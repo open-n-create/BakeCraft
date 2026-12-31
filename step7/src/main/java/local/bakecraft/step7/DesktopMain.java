@@ -465,7 +465,9 @@ public final class DesktopMain {
             // thread polls transitions while main may block in
             // doLoadLevel. Desktop JVM only, not XR proof.
             if ("CreateWorldScreen".equals(
-                    Step7Sections.screenName())) {
+                    Step7Sections.screenName())
+                    && "1".equals(System.getenv(
+                        "BAKECRAFT_DESKTOP_DIRECT_CREATE"))) {
                 out.println("desktop create-flow inject did not"
                         + " land, direct mouseClicked fallback");
                 Thread logger = new Thread(new Runnable() {
