@@ -2222,12 +2222,10 @@ public final class Step7Sections {
                         + VanillaSections.trace(worldLoadFailure));
                 worldLoadFailure = null;
                 try {
-                    minecraft.setScreen(worldLoadBeforeScreen
-                            instanceof net.minecraft.client.gui
-                                    .screens.Screen
-                            ? (net.minecraft.client.gui.screens
-                                    .Screen) worldLoadBeforeScreen
-                            : new TitleScreen());
+                    Screen restore = new TitleScreen();
+                    if (worldLoadBeforeScreen instanceof Screen)
+                        restore = (Screen) worldLoadBeforeScreen;
+                    minecraft.setScreen(restore);
                 } catch (Throwable t2) {
                     if (progress != null) progress.line(
                             "FAIL world-load restore\n"
@@ -2365,11 +2363,10 @@ public final class Step7Sections {
             // Restore the screen the tap came from (Create
             // World failure must not dump user to title).
             try {
-                minecraft.setScreen(beforeScreen instanceof
-                        net.minecraft.client.gui.screens.Screen
-                        ? (net.minecraft.client.gui.screens.Screen)
-                                beforeScreen
-                        : new TitleScreen());
+                Screen restore2 = new TitleScreen();
+                if (beforeScreen instanceof Screen)
+                    restore2 = (Screen) beforeScreen;
+                minecraft.setScreen(restore2);
             } catch (Throwable t2) {
                 if (progress != null) progress.line(
                         "FAIL screen-transition restore\n"
