@@ -136,6 +136,9 @@ public final class Step7Sections {
     // Round 37: heavy listeners were unwrapped (invisible in
     // logs), prepare pool was 2 threads (async chains starve),
     // apply pumped 1 task/frame at ~10 FPS. Track progress.
+    private static final java.util.concurrent.atomic.AtomicInteger
+            heavyPrepareCount =
+            new java.util.concurrent.atomic.AtomicInteger();
     private static final java.util.Set<String> heavyPrepareDone =
             java.util.Collections.synchronizedSet(
                     new java.util.HashSet<String>());
@@ -149,7 +152,7 @@ public final class Step7Sections {
                     new java.util.LinkedHashMap<String,
                             CompletableFuture<?>>());
     public static String heavyProgress() {
-        return "heavyPrepare=" + heavyPrepareDone.size()
+        return "heavyPrepare=" + heavyPrepareCount.get()
                 + "/" + heavyListenerTotal
                 + " " + heavyPrepareDone
                 + " heavyApplyDone=" + heavyApplyDone.get()
@@ -221,6 +224,13 @@ public final class Step7Sections {
     private static volatile long renderHeartbeatMs;
     private static volatile String renderStage = "boot";
     private static volatile boolean worldLoadThreadStarted;
+    // Round 38: XR buttons dead after Singleplayer except COPY
+    // LOGS. worldLoadRunning suppressed ALL input while the
+    // heavy gate waited (ModelManager prepare >15s on XR), so
+    // Create looked broken. Hold only the world-start tap's
+    // events; other buttons dispatch normally while waiting,
+    // and navigating away cancels the pending load.
+    private static java.util.List<double[]> heldWorldStartEvents;
     private static volatile long worldLoadDoneMs;
     private static boolean watchdogStarted;
     private static long lastSlowTaskLogMs;
@@ -751,7 +761,10 @@ public final class Step7Sections {
                             + " thread="
                             + Thread.currentThread().getName() + "\n");
                     prepareDone.add(name);
-                    if (heavy) heavyPrepareDone.add(name);
+                    if (heavy) {
+                        heavyPrepareDone.add(name);
+                        heavyPrepareCount.incrementAndGet();
+                    }
                     return barrier.wait(result);
                 }
             };
@@ -2044,8 +2057,28 @@ public final class Step7Sections {
                                     .completedFuture(result);
                         }
                     };
+            // ModelManager prepare is the long pole on XR
+            // (round 37: still running 15s+ after Create tap,
+            // Item/Block apply gated behind it). Start it
+            // FIRST so it gets the prepare pool before the
+            // other 18 listeners thrash it.
+            java.util.List ordered = new ArrayList(listeners);
+            java.util.Collections.sort(ordered,
+                    new java.util.Comparator() {
+                        public int compare(Object a, Object b) {
+                            String an = a instanceof LoggingListener
+                                    ? ((LoggingListener) a).name
+                                    : listenerName(a);
+                            String bn = b instanceof LoggingListener
+                                    ? ((LoggingListener) b).name
+                                    : listenerName(b);
+                            boolean am = an.startsWith("ModelManager");
+                            boolean bm = bn.startsWith("ModelManager");
+                            return am == bm ? 0 : (am ? -1 : 1);
+                        }
+                    });
             int idx = 0;
-            for (Object lo : listeners) {
+            for (Object lo : ordered) {
                 final String lname = (lo instanceof LoggingListener
                         ? ((LoggingListener) lo).name
                         : listenerName(lo)) + "#" + (idx++);
@@ -2102,14 +2135,22 @@ public final class Step7Sections {
         // one task). Round 36's 1 task/frame at ~10 FPS meant
         // hundreds of apply tasks took minutes.
         long pumpDeadline = System.currentTimeMillis() + 8L;
-        for (int i = 0; ; i++) {
+        // Round 38: gated Item/Block apply at the head must not
+        // block the pump (round 37 applyQueue=2 sat unpumped
+        // while waiting). Skip gated tasks, run everything
+        // behind them (incl. ModelManager apply, which is what
+        // un-gates them), re-queue gated at the end.
+        java.util.List<Runnable> deferred =
+                new ArrayList<Runnable>();
+        int scanned = heavyApplyQueue.size();
+        for (int i = 0; i < scanned; i++) {
             if (i > 0 && System.currentTimeMillis()
                     >= pumpDeadline) break;
             Runnable r = heavyApplyQueue.poll();
             if (r == null) break;
             if (r instanceof GatedApply && !modelReloadDone) {
-                heavyApplyQueue.add(r);
-                break;
+                deferred.add(r);
+                continue;
             }
             stage("heavy-apply");
             long t0 = System.currentTimeMillis();
@@ -2127,6 +2168,7 @@ public final class Step7Sections {
                     + " queue=" + heavyApplyQueue.size() + "\n");
             stage("heavy-apply-done");
         }
+        for (Runnable d : deferred) heavyApplyQueue.add(d);
         if (heavyRestoreFuture != null
                 && heavyRestoreFuture.isDone()
                 && heavyApplyQueue.isEmpty()) {
@@ -2290,6 +2332,8 @@ public final class Step7Sections {
                     + " anyway heavy=" + heavyRestoreState
                     + "\n");
             worldLoadThreadStarted = true;
+            GLFW.requeueFront(heldWorldStartEvents);
+            heldWorldStartEvents = null;
             if (progress != null) progress.line(
                     "world-load stage=dispatch from="
                     + worldLoadFrom + " heavy="
@@ -2376,12 +2420,28 @@ public final class Step7Sections {
             watchdogAppend("world-load start at "
                     + worldLoadStartMs + " from=" + beforeInput
                     + " heavy=" + heavyRestoreState + "\n");
+            heldWorldStartEvents = GLFW.takeInjectQueue();
             serviceWorldLoad();
         }
-        // While world load runs, queued input belongs to the
-        // world-load thread's drain (initial tap) - main must
-        // not dispatch touches into a half-loaded client.
-        if (!worldLoadRunning) {
+        // While the world-load THREAD runs, queued input must
+        // not dispatch into a half-loaded client. But while
+        // only WAITING for heavy restore (thread not started,
+        // round 38), buttons stay alive: the world-start tap
+        // is held out of the queue, repeat world-start taps
+        // are dropped (dispatching one on main would freeze
+        // createLevel), everything else dispatches normally,
+        // and navigating away cancels the pending load.
+        boolean waitingForHeavy = worldLoadRunning
+                && !worldLoadThreadStarted;
+        if (waitingForHeavy && GLFW.injectQueueSize() > 0
+                && isWorldStartTap(beforeInput)) {
+            GLFW.dropFirstPress();
+            if (progress != null) progress.line(
+                    "world-load repeat tap dropped screen="
+                    + beforeInput + " heavy="
+                    + heavyRestoreState + "\n");
+        }
+        if (!worldLoadRunning || waitingForHeavy) {
         GLFW.drainInjected();
         Throwable injectFail = GLFW.takeInjectFailure();
         if (injectFail != null) {
@@ -2401,6 +2461,15 @@ public final class Step7Sections {
                         + VanillaSections.trace(t2));
             }
         }
+        }
+        if (waitingForHeavy
+                && !screenName().equals(worldLoadFrom)) {
+            if (progress != null) progress.line(
+                    "world-load cancelled from=" + worldLoadFrom
+                    + " to=" + screenName()
+                    + " (navigated away while waiting)\n");
+            worldLoadRunning = false;
+            heldWorldStartEvents = null;
         }
         String now = screenName();
         if (!now.equals(lastScreenName)) {
@@ -2422,7 +2491,7 @@ public final class Step7Sections {
                 startHeavyRestore();
             }
         }
-        if (!worldLoadRunning) pumpHeavyRestore();
+        if (!worldLoadThreadStarted) pumpHeavyRestore();
         // Drain the client's own task queue like its run loop
         // does: resource-reload apply stages (and the
         // LoadingOverlay clear) are queued on Minecraft's
@@ -2430,7 +2499,7 @@ public final class Step7Sections {
         // an overlay is up. Without this the real TitleScreen
         // renders but Singleplayer taps do nothing (desktop
         // round 8: tap -> TitleScreen).
-        if (!worldLoadRunning) pumpClientTasks(8L, "frame");
+        if (!worldLoadThreadStarted) pumpClientTasks(8L, "frame");
         long nowMs = System.currentTimeMillis();
         if (nowMs - lastScreenTickMs >= 50L) {
             lastScreenTickMs = nowMs;
@@ -2438,6 +2507,15 @@ public final class Step7Sections {
             minecraft.screen.tick();
             stage("screen-tick-done");
         }
+        // Round 38: start heavy restore at the title screen
+        // (once light init is done) instead of on
+        // Create/Select entry. ModelManager prepare takes
+        // 15s+ on XR; starting on Create meant Brandon's
+        // Create tap always hit the gate. Vanilla reloads
+        // everything before title anyway - this is the same
+        // work, just not blocking the title from appearing.
+        if (initDone && "not-started".equals(heavyRestoreState))
+            startHeavyRestore();
         ensureTitlePanorama();
         int guiW = minecraft.getWindow().getGuiScaledWidth();
         int guiH = minecraft.getWindow().getGuiScaledHeight();

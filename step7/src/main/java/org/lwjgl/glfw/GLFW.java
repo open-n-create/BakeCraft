@@ -88,29 +88,41 @@ public final class GLFW {
     // title proven, tap crashed). Vanilla GLFW queues events and
     // the game polls them in its loop; drainInjected() is that poll,
     // called from renderScreen inside the frame guard.
-    private static final java.util.concurrent.ConcurrentLinkedQueue<double[]>
-            injectQueue = new java.util.concurrent.ConcurrentLinkedQueue<double[]>();
+    // Round 38: ArrayDeque so a held world-start tap can be
+    // taken out while heavy restore finishes (other buttons
+    // stay alive) and put back at the FRONT for the world-load
+    // thread's drain at dispatch.
+    private static final java.util.ArrayDeque<double[]> injectQueue =
+            new java.util.ArrayDeque<double[]>();
     private static volatile Throwable injectFailure;
 
     public static void injectCursorPos(double x, double y) {
         cursorX = x; cursorY = y;
-        injectQueue.add(new double[]{0, x, y, 0, 0});
+        synchronized (injectQueue) {
+            injectQueue.add(new double[]{0, x, y, 0, 0});
+        }
     }
     public static void injectMouseButton(int button, int action, double x, double y) {
         cursorX = x; cursorY = y;
         if (button >= 0 && button < buttons.length) buttons[button] = action == GLFW_PRESS;
-        injectQueue.add(new double[]{1, x, y, button, action});
+        synchronized (injectQueue) {
+            injectQueue.add(new double[]{1, x, y, button, action});
+        }
     }
     public static void injectKey(int key, int action) {
         if (key >= 0 && key < keys.length) keys[key] = action != GLFW_RELEASE;
-        injectQueue.add(new double[]{2, key, action, 0, 0});
+        synchronized (injectQueue) {
+            injectQueue.add(new double[]{2, key, action, 0, 0});
+        }
     }
     /** Dispatch queued input on the render thread. Per-event guard:
      *  a throwing screen transition is recorded, not fatal. */
     public static int drainInjected() {
         int n = 0;
         double[] e;
-        while ((e = injectQueue.poll()) != null) {
+        while (true) {
+            synchronized (injectQueue) { e = injectQueue.poll(); }
+            if (e == null) break;
             n++;
             try {
                 if (e[0] == 0) {
@@ -129,14 +141,54 @@ public final class GLFW {
         }
         return n;
     }
-    public static int injectQueueSize() { return injectQueue.size(); }
+    public static int injectQueueSize() {
+        synchronized (injectQueue) { return injectQueue.size(); }
+    }
+    /** Take every queued event out (held world-start tap). */
+    public static java.util.List<double[]> takeInjectQueue() {
+        synchronized (injectQueue) {
+            java.util.List<double[]> out =
+                    new java.util.ArrayList<double[]>(injectQueue);
+            injectQueue.clear();
+            return out;
+        }
+    }
+    /** Put held events back at the front, order preserved. */
+    public static void requeueFront(java.util.List<double[]> evts) {
+        if (evts == null) return;
+        synchronized (injectQueue) {
+            for (int i = evts.size() - 1; i >= 0; i--)
+                injectQueue.addFirst(evts.get(i));
+        }
+    }
+    /** Drop the first queued press and its matching release
+     *  (repeat world-start tap while one is already pending:
+     *  dispatching it on main would freeze createLevel). */
+    public static boolean dropFirstPress() {
+        synchronized (injectQueue) {
+            java.util.Iterator<double[]> it = injectQueue.iterator();
+            boolean dropped = false;
+            while (it.hasNext()) {
+                double[] e = it.next();
+                if (!dropped && e[0] == 1 && e[4] == GLFW_PRESS) {
+                    it.remove(); dropped = true;
+                } else if (dropped && e[0] == 1
+                        && e[4] == GLFW_RELEASE) {
+                    it.remove(); break;
+                }
+            }
+            return dropped;
+        }
+    }
     /** First queued mouse-press coords {x,y}, or null. Round 35:
      *  world-start detection must read the QUEUED tap, not the
      *  live cursor (a later touch/release can move it). */
     public static double[] peekInjectPress() {
-        for (double[] e : injectQueue) {
-            if (e[0] == 1 && e[4] == GLFW_PRESS)
-                return new double[]{e[1], e[2]};
+        synchronized (injectQueue) {
+            for (double[] e : injectQueue) {
+                if (e[0] == 1 && e[4] == GLFW_PRESS)
+                    return new double[]{e[1], e[2]};
+            }
         }
         return null;
     }
