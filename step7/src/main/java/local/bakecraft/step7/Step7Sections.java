@@ -133,6 +133,26 @@ public final class Step7Sections {
     public static String heavyRestoreState() {
         return heavyRestoreState;
     }
+    // Round 37: heavy listeners were unwrapped (invisible in
+    // logs), prepare pool was 2 threads (async chains starve),
+    // apply pumped 1 task/frame at ~10 FPS. Track progress.
+    private static final java.util.Set<String> heavyPrepareDone =
+            java.util.Collections.synchronizedSet(
+                    new java.util.HashSet<String>());
+    private static final java.util.concurrent.atomic.AtomicInteger
+            heavyApplyDone =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private static int heavyListenerTotal;
+    public static String heavyProgress() {
+        return "heavyPrepare=" + heavyPrepareDone.size()
+                + "/" + heavyListenerTotal
+                + " " + heavyPrepareDone
+                + " heavyApplyDone=" + heavyApplyDone.get()
+                + " heavyApplyQueue=" + heavyApplyQueue.size()
+                + " heavyFutureDone="
+                + (heavyRestoreFuture != null
+                        && heavyRestoreFuture.isDone());
+    }
     // Round 34: Proceed/Create/Play froze XR — integrated
     // server start (makeServerStem -> prepareLevel) ran
     // synchronously inside drainInjected on the render
@@ -679,9 +699,14 @@ public final class Step7Sections {
             implements PreparableReloadListener {
         private final PreparableReloadListener delegate;
         private final String name;
+        private final boolean heavy;
         LoggingListener(PreparableReloadListener d) {
+            this(d, false);
+        }
+        LoggingListener(PreparableReloadListener d, boolean h) {
             delegate = d;
             name = listenerName(d);
+            heavy = h;
         }
         public CompletableFuture<Void> reload(
                 final PreparationBarrier barrier,
@@ -691,17 +716,18 @@ public final class Step7Sections {
                 Executor preparationsExecutor,
                 final Executor reloadExecutor) {
             final long t0 = System.currentTimeMillis();
-            plog("listener prepare start " + name
+            plog((heavy ? "heavy " : "") + "listener prepare start " + name
                     + " thread=" + Thread.currentThread().getName()
                     + "\n");
             PreparationBarrier wrappedBarrier = new PreparationBarrier() {
                 public <T> CompletableFuture<T> wait(T result) {
-                    plog("listener prepare done " + name
+                    plog((heavy ? "heavy " : "") + "listener prepare done " + name
                             + " elapsedMs="
                             + (System.currentTimeMillis() - t0)
                             + " thread="
                             + Thread.currentThread().getName() + "\n");
                     prepareDone.add(name);
+                    if (heavy) heavyPrepareDone.add(name);
                     return barrier.wait(result);
                 }
             };
@@ -709,10 +735,14 @@ public final class Step7Sections {
                 public void execute(final Runnable r) {
                     reloadExecutor.execute(new Runnable() {
                         public void run() {
-                            plog("listener apply start " + name
+                            plog((heavy ? "heavy " : "")
+                                    + "listener apply start " + name
                                     + "\n");
                             try { r.run(); } finally {
-                                plog("listener apply done " + name
+                                if (heavy)
+                                    heavyApplyDone.incrementAndGet();
+                                plog((heavy ? "heavy " : "")
+                                        + "listener apply done " + name
                                         + " elapsedMs="
                                         + (System.currentTimeMillis()
                                                 - t0) + "\n");
@@ -726,9 +756,12 @@ public final class Step7Sections {
                     reloadProfiler, preparationsExecutor,
                     wrappedApply);
             return f.whenComplete((v, th) -> {
-                if (th != null) plog("FAIL listener " + name + "\n"
+                if (th != null) plog("FAIL "
+                        + (heavy ? "heavy " : "") + "listener "
+                        + name + "\n"
                         + VanillaSections.trace(th));
-                else plog("listener reload complete " + name
+                else plog((heavy ? "heavy " : "")
+                        + "listener reload complete " + name
                         + " elapsedMs="
                         + (System.currentTimeMillis() - t0) + "\n");
             });
@@ -1894,12 +1927,29 @@ public final class Step7Sections {
                     added++;
                 }
             }
+            // Wrap heavy listeners so prepare/apply progress is
+            // named in COPY LOGS (round 36: only light listeners
+            // logged, heavy stall was invisible).
+            heavyListenerTotal = 0;
+            for (int i = 0; i < listeners.size(); i++) {
+                Object l = listeners.get(i);
+                if (l instanceof PreparableReloadListener
+                        && !(l instanceof LoggingListener)) {
+                    listeners.set(i, new LoggingListener(
+                            (PreparableReloadListener) l, true));
+                    heavyListenerTotal++;
+                }
+            }
             List packs = new ArrayList();
             if (vanillaPack != null) packs.add(vanillaPack);
             final java.util.concurrent.atomic.AtomicInteger seq =
                     new java.util.concurrent.atomic.AtomicInteger();
+            // Cached pool, not fixed-2: vanilla listeners chain
+            // supplyAsync on preparationsExecutor; a 2-thread
+            // pool starves/deadlocks those chains (barrier never
+            // releases, apply queue stays empty, XR round 36).
             Executor background = java.util.concurrent.Executors
-                    .newFixedThreadPool(2,
+                    .newCachedThreadPool(
                     new java.util.concurrent.ThreadFactory() {
                         public Thread newThread(Runnable r) {
                             Thread t = new Thread(r,
@@ -1938,8 +1988,13 @@ public final class Step7Sections {
 
     private static void pumpHeavyRestore() {
         if (heavyRestoreFuture == null) return;
-        // Round 36: ONE apply task per frame max on main.
-        for (int i = 0; i < 1; i++) {
+        // Round 37: budgeted apply pump (8ms/frame, at least
+        // one task). Round 36's 1 task/frame at ~10 FPS meant
+        // hundreds of apply tasks took minutes.
+        long pumpDeadline = System.currentTimeMillis() + 8L;
+        for (int i = 0; ; i++) {
+            if (i > 0 && System.currentTimeMillis()
+                    >= pumpDeadline) break;
             Runnable r = heavyApplyQueue.poll();
             if (r == null) break;
             stage("heavy-apply");
@@ -2101,6 +2156,7 @@ public final class Step7Sections {
                     + " screen=" + screenName() + " elapsedMs="
                     + (nowMs - worldLoadStartMs)
                     + " heavy=" + heavyRestoreState
+                    + " " + heavyProgress()
                     + " threadStarted=" + worldLoadThreadStarted
                     + " memFreeMB=" + memFreeMb() + "\n");
         }
@@ -2110,7 +2166,7 @@ public final class Step7Sections {
             // the world-load thread against the same managers.
             // Round 35 ran both concurrently -> main froze.
             if (heavyRestoreFuture != null
-                    && nowMs - worldLoadStartMs < 90000L) {
+                    && nowMs - worldLoadStartMs < 20000L) {
                 pumpHeavyRestore();
                 return;
             }
@@ -2171,7 +2227,7 @@ public final class Step7Sections {
         // the title is restored instead of the app dying.
         String beforeInput = screenName();
         Object beforeScreen = minecraft.screen;
-        if (GLFW.injectQueueSize() > 0
+        if (!worldLoadRunning && GLFW.injectQueueSize() > 0
                 && "CreateWorldScreen".equals(beforeInput)
                 && progress != null) {
             progress.line("create-world stage=dispatch"
@@ -2179,7 +2235,8 @@ public final class Step7Sections {
                     + " memFreeMB=" + memFreeMb()
                     + " memMaxMB=" + memMaxMb() + "\n");
         }
-        if (GLFW.injectQueueSize() > 0 && progress != null) {
+        if (!worldLoadRunning && GLFW.injectQueueSize() > 0
+                && progress != null) {
             // Flushed to result.txt by Main's Progress impl BEFORE
             // dispatch: if this transition native-crashes, the last
             // line on disk names the stage it died in.
@@ -2248,7 +2305,8 @@ public final class Step7Sections {
                             + " memMaxMB=" + memMaxMb() + "\n");
                 }
             }
-            if ("CreateWorldScreen".equals(now)) {
+            if ("CreateWorldScreen".equals(now)
+                    || "SelectWorldScreen".equals(now)) {
                 startHeavyRestore();
             }
         }

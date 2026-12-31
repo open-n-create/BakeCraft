@@ -305,6 +305,33 @@ public final class DesktopMain {
                 Step7Sections.renderScreen(1.0);
                 Thread.sleep(16L);
             }
+            // Round 37: pump heavy restore to completion.
+            // XR round 36: heavy=running 15s+, threadStarted
+            // false, apply never progressed. Desktop must prove
+            // prepare+apply finish (cached pool, budgeted pump).
+            long heavyT0 = System.currentTimeMillis();
+            while (!Step7Sections.heavyRestoreState()
+                        .startsWith("done")
+                    && !Step7Sections.heavyRestoreState()
+                        .startsWith("failed")
+                    && System.currentTimeMillis() - heavyT0
+                        < 90000L) {
+                Step7Sections.renderScreen(1.0);
+                Thread.sleep(16L);
+            }
+            out.println("desktop heavy-restore state="
+                    + Step7Sections.heavyRestoreState()
+                    + " " + Step7Sections.heavyProgress()
+                    + " elapsedMs="
+                    + (System.currentTimeMillis() - heavyT0));
+            if (!Step7Sections.heavyRestoreState()
+                    .startsWith("done")
+                    && !"not-started".equals(
+                        Step7Sections.heavyRestoreState()))
+                throw new IllegalStateException(
+                        "heavy restore not done "
+                        + Step7Sections.heavyRestoreState()
+                        + " " + Step7Sections.heavyProgress());
             String probe = Step7Sections.desktopCreateFlowProbe();
             out.println("desktop create-flow " + probe);
             if ("CreateWorldScreen".equals(
