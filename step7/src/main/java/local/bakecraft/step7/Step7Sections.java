@@ -2445,7 +2445,7 @@ public final class Step7Sections {
             // doLoadLevel sleeps instead of spinning.
             if (heavyRestoreFuture != null
                     && !"ConfirmScreen".equals(worldLoadFrom)
-                    && nowMs - worldLoadStartMs < 30000L) {
+                    && nowMs - worldLoadStartMs < 75000L) {
                 pumpHeavyRestore();
                 return;
             }
@@ -2454,6 +2454,16 @@ public final class Step7Sections {
                     "world-load heavy-gate timeout, dispatching"
                     + " anyway heavy=" + heavyRestoreState
                     + "\n");
+            // Round 57: native memory kill during chunk
+            // gen. Cut render distance to 4 before dispatch.
+            try {
+                Object opts = minecraft.getClass()
+                        .getField("options").get(minecraft);
+                opts.getClass().getField("renderDistance")
+                        .setInt(opts, 4);
+                if (progress != null) progress.line(
+                        "world-load renderDistance=4\n");
+            } catch (Throwable ignored) {}
             worldLoadThreadStarted = true;
             // Round 51: held inject events drained on the
             // world-load thread never land (XR round 45:
