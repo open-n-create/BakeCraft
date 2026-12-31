@@ -2378,29 +2378,31 @@ public final class Step7Sections {
             watchdogAppend("world-load dispatch at " + nowMs
                     + " from=" + worldLoadFrom + " heavy="
                     + heavyRestoreState + "\n");
-            Thread t = new Thread(new Runnable() {
-                public void run() {
-                    try {
-                        Screen s = minecraft.screen;
-                        boolean hit = s != null
-                            && s.mouseClicked(
-                                worldLoadPressGuiX,
-                                worldLoadPressGuiY, 0);
-                        if (progress != null) progress.line(
-                            "world-load direct mouseClicked"
-                            + " x=" + worldLoadPressGuiX
-                            + " y=" + worldLoadPressGuiY
-                            + " hit=" + hit
-                            + " screen=" + screenName()
-                            + "\n");
-                    } catch (Throwable th) {
-                        worldLoadFailure = th;
-                    }
-                    worldLoadDone = true;
-                }
-            }, "bakecraft-world-load");
-            t.setDaemon(true);
-            t.start();
+            // Round 52: direct mouseClicked on world-load
+            // thread hit Create (GenericDirtMessageScreen)
+            // then died RenderSystem called from wrong
+            // thread in Minecraft.forceSetScreen/runTick.
+            // Click must land on render/main thread like
+            // round 33. Gate/sleep/input-drop protections
+            // stay; main blocks in doLoadLevel managedBlock
+            // while vanilla ProgressScreen renders.
+            try {
+                Screen s = minecraft.screen;
+                boolean hit = s != null
+                    && s.mouseClicked(
+                        worldLoadPressGuiX,
+                        worldLoadPressGuiY, 0);
+                if (progress != null) progress.line(
+                    "world-load direct mouseClicked main"
+                    + " x=" + worldLoadPressGuiX
+                    + " y=" + worldLoadPressGuiY
+                    + " hit=" + hit
+                    + " screen=" + screenName()
+                    + "\n");
+            } catch (Throwable th) {
+                worldLoadFailure = th;
+            }
+            worldLoadDone = true;
             return;
         }
         // World thread running: budgeted client tasks only.
