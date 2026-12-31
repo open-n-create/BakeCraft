@@ -182,7 +182,7 @@ public final class Step7Sections {
     private static volatile boolean worldLoadDone;
     private static volatile Throwable worldLoadFailure;
     private static String worldLoadFrom;
-    private static Object worldLoadBeforeScreen;
+    private static Screen worldLoadBeforeScreen;
     private static long worldLoadStartMs;
     private static long worldLoadWatchdogMs;
     public static boolean worldLoadRunning() {
@@ -2222,10 +2222,10 @@ public final class Step7Sections {
                         + VanillaSections.trace(worldLoadFailure));
                 worldLoadFailure = null;
                 try {
-                    Screen restore = new TitleScreen();
-                    if (worldLoadBeforeScreen instanceof Screen)
-                        restore = (Screen) worldLoadBeforeScreen;
-                    minecraft.setScreen(restore);
+                    if (worldLoadBeforeScreen != null)
+                        minecraft.setScreen(
+                                worldLoadBeforeScreen);
+                    else minecraft.setScreen(new TitleScreen());
                 } catch (Throwable t2) {
                     if (progress != null) progress.line(
                             "FAIL world-load restore\n"
@@ -2311,7 +2311,7 @@ public final class Step7Sections {
         // crash). A throwing transition is logged with trace and
         // the title is restored instead of the app dying.
         String beforeInput = screenName();
-        Object beforeScreen = minecraft.screen;
+        Screen beforeScreen = minecraft.screen;
         if (!worldLoadRunning && GLFW.injectQueueSize() > 0
                 && "CreateWorldScreen".equals(beforeInput)
                 && progress != null) {
@@ -2363,10 +2363,9 @@ public final class Step7Sections {
             // Restore the screen the tap came from (Create
             // World failure must not dump user to title).
             try {
-                Screen restore2 = new TitleScreen();
-                if (beforeScreen instanceof Screen)
-                    restore2 = (Screen) beforeScreen;
-                minecraft.setScreen(restore2);
+                if (beforeScreen != null)
+                    minecraft.setScreen(beforeScreen);
+                else minecraft.setScreen(new TitleScreen());
             } catch (Throwable t2) {
                 if (progress != null) progress.line(
                         "FAIL screen-transition restore\n"
