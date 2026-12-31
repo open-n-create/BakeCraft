@@ -374,8 +374,14 @@ public final class DesktopMain {
                         }
                         out.println("desktop create-flow at "
                                 + Step7Sections.screenName());
+                        // Round 52 main-thread direct click
+                        // blocks desktop pre-flight in
+                        // doLoadLevel/OOM. Only tap Create
+                        // desktop when explicitly requested.
                         if ("CreateWorldScreen".equals(
-                                Step7Sections.screenName())) {
+                                Step7Sections.screenName())
+                                && "1".equals(System.getenv(
+                                "BAKECRAFT_DESKTOP_DIRECT_CREATE"))) {
                             Step7Sections.desktopTapButton(
                                     "Create New World");
                         }
