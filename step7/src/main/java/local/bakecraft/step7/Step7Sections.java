@@ -1952,8 +1952,22 @@ public final class Step7Sections {
                 prog = " progress=" + f.get(minecraft.screen);
             }
         } catch (Throwable ignored) {}
+        String lvl = "";
+        try {
+            if (minecraft != null) {
+                Object level = minecraft.getClass()
+                        .getField("level").get(minecraft);
+                Object player = minecraft.getClass()
+                        .getField("player").get(minecraft);
+                lvl = " level=" + (level == null ? "null"
+                        : level.getClass().getSimpleName())
+                        + " player=" + (player == null ? "null"
+                        : player.getClass().getSimpleName());
+            }
+        } catch (Throwable ignored) {}
         return " memUsedMB=" + used + " memTotalMB=" + total
-                + " threads=" + Thread.activeCount() + prog;
+                + " threads=" + Thread.activeCount() + prog + lvl
+                + " " + heavyProgress();
     }
 
     private static long memFreeMb() {
