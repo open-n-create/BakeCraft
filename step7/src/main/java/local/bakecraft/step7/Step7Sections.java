@@ -2420,6 +2420,10 @@ public final class Step7Sections {
 
     public static void yieldSleep() {
         stage("doLoadLevel-wait");
+        // Round 60: heavy apply queue stuck at 12 during
+        // doLoadLevel, Item/Block gated, memory 1.46GB.
+        // Pump apply on main while waiting server.
+        try { pumpHeavyRestore(); } catch (Throwable ignored) {}
         try { Thread.sleep(50L); }
         catch (InterruptedException e) {
             Thread.currentThread().interrupt();
