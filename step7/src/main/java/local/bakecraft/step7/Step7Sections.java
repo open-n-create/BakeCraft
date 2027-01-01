@@ -2547,6 +2547,27 @@ public final class Step7Sections {
                 }
                 return input;
             }
+            public com.mojang.datafixers.schemas.Schema
+                    getSchema(int version) {
+                return new com.mojang.datafixers.schemas
+                        .Schema(version, null) {
+                    public void registerTypes(
+                            com.mojang.datafixers.schemas
+                                    .Schema parent,
+                            java.util.Map<
+                                com.mojang.datafixers.DSL
+                                        .TypeReference,
+                                java.util.function.Supplier<
+                                    com.mojang.datafixers.types
+                                            .Type<?>>> types,
+                            java.util.Map<
+                                com.mojang.datafixers.DSL
+                                        .TypeReference,
+                                java.util.function.Supplier<
+                                    com.mojang.datafixers.types
+                                            .Type<?>>> entityTypes) {}
+                };
+            }
         };
     }
 
