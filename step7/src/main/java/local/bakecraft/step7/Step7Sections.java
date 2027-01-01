@@ -441,11 +441,11 @@ public final class Step7Sections {
             try {
                 net.minecraft.core.BlockPos bp =
                         minecraft.player.blockPosition();
-                eye = minecraft.level.getBlockState(bp.above())
-                        .getBlock().getRegistryName()
-                        + " feet=" + minecraft.level
-                        .getBlockState(bp).getBlock()
-                        .getRegistryName()
+                eye = net.minecraft.core.Registry.BLOCK.getKey(minecraft.level.getBlockState(bp.above())
+                        .getBlock())
+                        + " feet=" + net.minecraft.core.Registry
+                        .BLOCK.getKey(minecraft.level
+                        .getBlockState(bp).getBlock())
                         + " onGround="
                         + minecraft.player.isOnGround()
                         + " clientChunks=" + minecraft.level
