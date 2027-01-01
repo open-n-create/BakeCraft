@@ -255,6 +255,12 @@ public final class Step7Sections {
                 + " channel=" + (channel == null ? "null"
                     : channel.getClass().getSimpleName())
                 + " " + levelPlayerState()
+                + " pendingTasks="
+                + minecraft.getPendingTasksCount()
+                + " opts=rd" + minecraft.options.renderDistance
+                + "/mip" + minecraft.options.mipmapLevels
+                + "/fov" + (int) minecraft.options.fov
+                + "/" + minecraft.options.graphicsMode
                 + " screen=" + screenName();
             long now = System.currentTimeMillis();
             if (!state.equals(lastJoinState)
@@ -3450,10 +3456,26 @@ public final class Step7Sections {
         // an overlay is up. Without this the real TitleScreen
         // renders but Singleplayer taps do nothing (desktop
         // round 8: tap -> TitleScreen).
-        if (!waitingForHeavy)
+        // Round 71: round70 XR stuck LevelLoading 100%,
+        // listener=ClientPacketListener recv9 then recv0,
+        // level/player false, server stopServer/saveAll.
+        // Round70 terrain code is inWorld-gated and never
+        // ran pre-join; join packets (handleLogin/keepalive
+        // via ensureRunningOnSameThread) queue as client
+        // tasks behind video-settings texture reload work,
+        // pumped only 8ms/frame, so server login/keepalive
+        // timed out and integrated server stopped. During
+        // join, connection+client tasks get priority:
+        // tick, pump 40ms, tick again, every frame.
+        if (worldLoadThreadStarted && !inWorld()) {
+            tickPendingConnection();
+            pumpClientTasks(40L, "join");
+            tickPendingConnection();
+        } else if (!waitingForHeavy) {
             pumpClientTasks(8L, "frame");
-        // Round 65: flush handshake/login + keepalive etc.
-        if (worldLoadThreadStarted) tickPendingConnection();
+            if (worldLoadThreadStarted)
+                tickPendingConnection();
+        }
         // Round 66: in-world, minecraft.tick() ticks screen,
         // gui, gameMode, levelRenderer, level entities and
         // pendingConnection itself; don't double-tick screen.
