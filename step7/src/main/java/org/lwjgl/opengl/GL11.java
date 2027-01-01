@@ -92,7 +92,14 @@ public final class GL11 {
         modelView.push(identity()); projection.push(identity()); textureMat.push(identity());
     }
     private static final float[] currentColor = {1f, 1f, 1f, 1f};
-    private static boolean texEnabled, alphaEnabled;
+    // Round 68: vanilla texture enable is PER UNIT
+    // (GlStateManager.TEXTURES[activeTexture]); a single bool
+    // meant lightmap-unit disable killed chunk texturing
+    // (useTex=false, white terrain) and GlStateManager's
+    // cache never re-enabled unit 0.
+    private static final boolean[] texEnabledUnits = new boolean[8];
+    private static boolean alphaEnabled;
+    private static boolean texEnabled() { return texEnabledUnits[0]; }
     private static int alphaFunc = GL_ALWAYS;
     private static float alphaRef;
     private static int boundTexture, activeUnit, clientUnit;
@@ -317,13 +324,13 @@ public final class GL11 {
         }
     }
     public static void glEnable(int cap) {
-        if (cap == GL_TEXTURE_2D) { texEnabled = true; return; }
+        if (cap == GL_TEXTURE_2D) { if (activeUnit>=0&&activeUnit<8) texEnabledUnits[activeUnit]=true; return; }
         if (cap == GL_ALPHA_TEST) { alphaEnabled = true; return; }
         if (!glesCap(cap)) return;
         if (GlNative.available) GlNative.glEnable(cap);
     }
     public static void glDisable(int cap) {
-        if (cap == GL_TEXTURE_2D) { texEnabled = false; return; }
+        if (cap == GL_TEXTURE_2D) { if (activeUnit>=0&&activeUnit<8) texEnabledUnits[activeUnit]=false; return; }
         if (cap == GL_ALPHA_TEST) { alphaEnabled = false; return; }
         if (!glesCap(cap)) return;
         if (GlNative.available) GlNative.glDisable(cap);
@@ -670,7 +677,7 @@ public final class GL11 {
         vboDraws++;
         vboVerts += count;
         PointerState texPtr = texPtrs[0];
-        boolean useTex = texEnabled && texPtr.enabled
+        boolean useTex = texEnabled() && texPtr.enabled
                 && boundTexture != 0;
         vboDiag = "vbo draw mode=" + mode + " count=" + count
                 + " buf=" + boundArrayBuffer
@@ -681,7 +688,11 @@ public final class GL11 {
                 + " uvOff=" + (texPtr.enabled
                         ? texPtr.address : -1)
                 + " useTex=" + useTex
-                + " boundTex=" + boundTexture;
+                + " boundTex=" + boundTexture
+                + " texUnits=" + (texEnabledUnits[0] ? 1 : 0)
+                + (texEnabledUnits[1] ? 1 : 0)
+                + (texEnabledUnits[2] ? 1 : 0)
+                + " activeUnit=" + activeUnit;
         if (!GlNative.available) return;
         ensureFixedFunctionProgram();
         float[] mvp = multiply(projection.peek(), modelView.peek());
@@ -804,10 +815,10 @@ public final class GL11 {
         float[] mvp = multiply(projection.peek(), modelView.peek());
         if (rotatedDefault()) mvp = multiply(displayMatrix(), mvp);
         if (GlNative.available) ensureFixedFunctionProgram();
-        boolean diagUseTex = texEnabled && texPtr.enabled && boundTexture != 0;
+        boolean diagUseTex = texEnabled() && texPtr.enabled && boundTexture != 0;
         if (indices.length > 0) {
             ffDiag = "ff draw mode=" + mode + " count=" + count
-                    + " useTex=" + diagUseTex + " texEnabled=" + texEnabled
+                    + " useTex=" + diagUseTex + " texEnabled=" + texEnabled()
                     + " texPtr=" + texPtr.enabled + " boundTex=" + boundTexture
                     + " v0=" + verts[0] + "," + verts[1] + "," + verts[2]
                     + " c0=" + verts[3] + "," + verts[4] + "," + verts[5] + "," + verts[6]
@@ -823,7 +834,7 @@ public final class GL11 {
         int prevProgram = 0;
         GlNative.glUseProgram(ffProgram);
         GlNative.glUniformMatrix4fv(ffMvpLoc, 1, false, GlNative.floatsPtr(mvp, 0, 16));
-        boolean useTex = texEnabled && texPtr.enabled && boundTexture != 0;
+        boolean useTex = texEnabled() && texPtr.enabled && boundTexture != 0;
         GlNative.glUniform1i(ffUseTexLoc, useTex ? 1 : 0);
         GlNative.glUniform1f(ffAlphaRefLoc, alphaEnabled && alphaFunc == GL_GREATER ? alphaRef : -1f);
         GlNative.glUniform1i(ffTexLoc, 0);

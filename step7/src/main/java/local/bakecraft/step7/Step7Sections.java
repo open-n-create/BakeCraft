@@ -437,7 +437,21 @@ public final class Step7Sections {
                         + " tex=" + mt.getColorTextureId()
                         + " fbo=" + mt.frameBufferId;
             } catch (Throwable ignored) {}
-            plog("round67 inworld frames=" + inWorldFrames
+            String eye = "?";
+            try {
+                net.minecraft.core.BlockPos bp =
+                        minecraft.player.blockPosition();
+                eye = minecraft.level.getBlockState(bp.above())
+                        .getBlock().getRegistryName()
+                        + " feet=" + minecraft.level
+                        .getBlockState(bp).getBlock()
+                        .getRegistryName()
+                        + " onGround="
+                        + minecraft.player.isOnGround()
+                        + " clientChunks=" + minecraft.level
+                        .getChunkSource().getLoadedChunksCount();
+            } catch (Throwable t) { eye = "err:" + t; }
+            plog("round68 inworld frames=" + inWorldFrames
                     + " ticks=" + inWorldTicks + " fps~" + fps
                     + " pos=" + (int) minecraft.player.getX()
                     + "," + (int) minecraft.player.getY()
@@ -449,6 +463,7 @@ public final class Step7Sections {
                     + " vboDraws=" + GL11.vboDrawCount()
                     + " vboVerts=" + GL11.vboVertexCount()
                     + " draws=" + GL11.drawCallCount()
+                    + " eye=" + eye
                     + " screen=" + screenName()
                     + " memUsedMB=" + memUsedMb()
                     + " glErr=0x" + Integer.toHexString(
