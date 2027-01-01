@@ -2568,6 +2568,47 @@ public final class Step7Sections {
         };
     }
 
+    // Round 64: DefaultChannelId clinit (MAC/process-id/
+    // logger discovery) dies on RoboVM; AbstractChannel
+    // .newId patched in build.gradle to this deterministic
+    // in-process id for the singleplayer memory channel.
+    private static final java.util.concurrent.atomic.AtomicInteger
+            channelIdSeq =
+            new java.util.concurrent.atomic.AtomicInteger();
+    public static io.netty.channel.ChannelId newChannelId() {
+        final int seq = channelIdSeq.getAndIncrement();
+        plog("round64 channel id seq=" + seq
+                + " memUsedMB=" + memUsedMb() + "\n");
+        return new io.netty.channel.ChannelId() {
+            public String asShortText() {
+                return "bakecraft-" + seq;
+            }
+            public String asLongText() {
+                return "bakecraft-channel-" + seq;
+            }
+            public int compareTo(
+                    io.netty.channel.ChannelId other) {
+                return asLongText().compareTo(
+                        other.asLongText());
+            }
+            public String toString() { return asShortText(); }
+        };
+    }
+    private static String levelPlayerState() {
+        try {
+            Object level = minecraft.getClass()
+                    .getField("level").get(minecraft);
+            Object player = minecraft.getClass()
+                    .getField("player").get(minecraft);
+            return "level=" + (level != null)
+                    + " player=" + (player != null)
+                    + " memUsedMB=" + memUsedMb();
+        } catch (Throwable t) {
+            return "level=? player=? memUsedMB="
+                    + memUsedMb();
+        }
+    }
+
     // Round 63 font: after heavy, close FontSet glyph
     // textures, clear stitched glyphs, restitch digits/%
     // by drawing offscreen on main thread. Logs atlas ids
@@ -2671,7 +2712,9 @@ public final class Step7Sections {
                     "world-load stage=done from=" + worldLoadFrom
                     + " to=" + screenName() + " elapsedMs="
                     + (nowMs - worldLoadStartMs)
-                    + " heavy=" + heavyRestoreState + "\n");
+                    + " heavy=" + heavyRestoreState
+                    + " round64 handoff " + levelPlayerState()
+                    + "\n");
             watchdogAppend("world-load done at " + nowMs
                     + " to=" + screenName() + "\n");
             if (worldLoadFailure != null) {

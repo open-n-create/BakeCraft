@@ -249,3 +249,21 @@ heavy-done ignores queue-only-deferred. (3) After heavy,
 rebuildFontGlyphs closes FontSet textures, clears glyphs,
 restitches digits/% offscreen, logs atlas ids before/after.
 XR-unproven.
+
+Round 64 (Jan 1, 2027): round 63 XR breakthrough - Create
+straight to loading, fast, no crash, heavy done 12.49s,
+dispatch 562MB, LevelLoading 682-948MB, no DFU tops,
+chunk/light gen ran, percentage still missing (Brandon:
+later problem). Then FAIL at 55.6s: NoClassDefFoundError
+Could not initialize io.netty.channel.DefaultChannelId at
+AbstractChannel.newId -> FailedChannel -> bind ->
+ServerConnectionListener.startMemoryChannel ->
+doLoadLevel:1891. FailedChannel is fallback, so first
+LocalServerChannel already died in that clinit (MAC/
+process-id/logger discovery on RoboVM). Fix: build.gradle
+patches AbstractChannel.newId() to Step7Sections
+.newChannelId() deterministic in-process ChannelId
+(singleplayer memory channel), logs seq+mem; world-load
+done line logs round64 handoff level/player/mem.
+DFU/deferral/font/mipmaps0/render2/vanilla/COPY LOGS kept.
+XR-unproven.

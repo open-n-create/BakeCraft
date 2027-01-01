@@ -1245,6 +1245,30 @@ class RewriteVisitor extends ClassVisitor {
             }
             return null
         }
+        // Round 64: DefaultChannelId.<clinit> dies on RoboVM
+        // (MAC/process-id/logger discovery), so first
+        // LocalServerChannel creation fails, FailedChannel
+        // fallback then hits NoClassDefFoundError at
+        // AbstractChannel.newId during startMemoryChannel
+        // (round 63 XR, after spawn loading, mem ~900MB).
+        // Deterministic shim id; singleplayer memory channel
+        // needs uniqueness in-process only.
+        if (className == 'io/netty/channel/AbstractChannel' &&
+                name == 'newId' &&
+                desc == '()Lio/netty/channel/ChannelId;') {
+            MethodVisitor mvId = super.visitMethod(access, name, desc, signature, exceptions)
+            if (mvId != null) {
+                mvId.visitCode()
+                mvId.visitMethodInsn(Opcodes.INVOKESTATIC,
+                    'local/bakecraft/step7/Step7Sections',
+                    'newChannelId',
+                    '()Lio/netty/channel/ChannelId;', false)
+                mvId.visitInsn(Opcodes.ARETURN)
+                mvId.visitMaxs(1, 0)
+                mvId.visitEnd()
+            }
+            return null
+        }
         // log4j caller-class discovery NPEs on MobiVM: SecurityManager
         // .getClassContext() returns null there (XR screenshot). Caller
         // class only picks a LoggerContext/classloader, so answering
