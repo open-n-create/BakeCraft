@@ -843,7 +843,11 @@ public final class Step7Sections {
                                     "BlockRenderDispatcher")))
                         reloadExecutor.execute(
                                 new GatedApply(task));
-                    else if (heavy && name.contains(
+                    // Round 63: exact only - Painting/
+                    // MobEffectTextureManager contains the
+                    // substring but their apply must run or
+                    // counted heavy completion blocks.
+                    else if (heavy && name.equals(
                             "TextureManager"))
                         reloadExecutor.execute(
                                 new DeferredTextureApply(task));
@@ -2282,7 +2286,7 @@ public final class Step7Sections {
                 deferred.add(r);
                 int n = deferredTextureApplies
                         .incrementAndGet();
-                if (n == 1 || n % 20 == 0)
+                if (n == 1 || n % 200 == 0)
                     plog("round62 deferred TextureManager"
                             + " apply count=" + n
                             + " queue=" + heavyApplyQueue.size()
