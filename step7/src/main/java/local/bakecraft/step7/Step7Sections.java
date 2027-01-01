@@ -295,6 +295,7 @@ public final class Step7Sections {
     private static long inWorldDiagMs;
     private static long inWorldDiagFrames;
     private static boolean inWorldFirstFrameLogged;
+    private static boolean round72Lifted;
     private static long lastInWorldFailLogMs;
     private static boolean inWorld() {
         return minecraft != null && minecraft.level != null
@@ -409,6 +410,72 @@ public final class Step7Sections {
             } catch (Throwable t) {
                 inWorldFail("round70 reposition", t);
             }
+            // Round 72: terrain compiles (layered 1->25,
+            // chunks=25, bfs=90, vboDraws climbing) but
+            // Brandon sees sky + gray sliver. Player pos is
+            // y=4 every world (eye/feet air, onGround=false):
+            // camera is underground/below the surface
+            // sections that compiled, looking level/up
+            // (rot 0/0 then -85/7) through uncompiled cave
+            // sections at sky. One-time lift shortly after
+            // join if well below the heightmap surface:
+            // creative flight on, pitch to slight down-look,
+            // re-dirty sections around the new position.
+            try {
+                if (!round72Lifted && inWorldFrames < 1800
+                        && minecraft.level.getChunkSource()
+                                .getLoadedChunksCount() > 0) {
+                    int sx = (int) Math.floor(
+                            minecraft.player.getX());
+                    int sz = (int) Math.floor(
+                            minecraft.player.getZ());
+                    int surf = minecraft.level.getHeight(
+                            net.minecraft.world.level.levelgen
+                                    .Heightmap.Types
+                                    .MOTION_BLOCKING, sx, sz);
+                    if (surf > 8 && minecraft.player.getY()
+                            < surf - 8) {
+                        round72Lifted = true;
+                        double ox = minecraft.player.getX();
+                        double oy = minecraft.player.getY();
+                        double oz = minecraft.player.getZ();
+                        minecraft.player.setPosAndOldPos(
+                                ox, surf + 1.0, oz);
+                        minecraft.player.setDeltaMovement(
+                                0, 0, 0);
+                        if (minecraft.player.abilities
+                                .mayfly) {
+                            minecraft.player.abilities
+                                    .flying = true;
+                            minecraft.player
+                                    .onUpdateAbilities();
+                        }
+                        if (minecraft.player.xRot < -30f
+                                || minecraft.player.xRot > 60f)
+                            minecraft.player.xRot = 20f;
+                        for (int cx = -2; cx <= 2; cx++)
+                            for (int cy = -1; cy <= 2; cy++)
+                                for (int cz = -2; cz <= 2; cz++)
+                                    minecraft.levelRenderer
+                                        .setSectionDirty(
+                                            sx / 16 + cx,
+                                            surf / 16 + cy,
+                                            sz / 16 + cz);
+                        minecraft.levelRenderer.needsUpdate();
+                        plog("round72 lift from=" + (int) ox
+                                + "," + (int) oy + ","
+                                + (int) oz + " surf=" + surf
+                                + " toY=" + (surf + 1)
+                                + " xRot="
+                                + (int) minecraft.player.xRot
+                                + "\n");
+                    } else if (inWorldFrames > 300) {
+                        round72Lifted = true; // on surface
+                    }
+                }
+            } catch (Throwable t) {
+                inWorldFail("round72 lift", t);
+            }
             RenderSystem.enableTexture();
             RenderSystem.enableCull();
             RenderSystem.enableDepthTest();
@@ -435,6 +502,14 @@ public final class Step7Sections {
                         + " pxCenter=" + pixelProbeAt(4, 4)
                         + " pxCorner=" + pixelProbeAt(1, 1)
                         + " pxHud=" + pixelProbeAt(4, 0)
+                        + " pxGrid=" + pixelProbeAt(2, 6) + "|"
+                        + pixelProbeAt(4, 6) + "|"
+                        + pixelProbeAt(6, 6) + "|"
+                        + pixelProbeAt(2, 4) + "|"
+                        + pixelProbeAt(6, 4) + "|"
+                        + pixelProbeAt(2, 2) + "|"
+                        + pixelProbeAt(4, 2) + "|"
+                        + pixelProbeAt(6, 2)
                         + " " + GL11.vboDiag() + "\n");
             }
             if (!inWorldFirstFrameLogged) {
@@ -516,6 +591,7 @@ public final class Step7Sections {
                 Object[] secs = (Object[]) fieldVal(va,
                         "chunks");
                 int dirty = 0, layered = 0, empty = 0;
+                int[] layeredY = new int[16];
                 int nearDirty = 0;
                 int near = 0, nearNeighbors = 0;
                 int minOx = Integer.MAX_VALUE;
@@ -534,11 +610,15 @@ public final class Step7Sections {
                         (net.minecraft.client.renderer.chunk
                         .ChunkRenderDispatcher.RenderChunk) sec;
                     if (rc.isDirty()) dirty++;
-                    if (rc.getCompiledChunk()
-                            .hasNoRenderableLayers()) empty++;
-                    else layered++;
                     net.minecraft.core.BlockPos o =
                             rc.getOrigin();
+                    if (rc.getCompiledChunk()
+                            .hasNoRenderableLayers()) empty++;
+                    else {
+                        layered++;
+                        int sy = o.getY() / 16;
+                        if (sy >= 0 && sy < 16) layeredY[sy]++;
+                    }
                     minOx = Math.min(minOx, o.getX());
                     maxOx = Math.max(maxOx, o.getX());
                     minOz = Math.min(minOz, o.getZ());
@@ -621,7 +701,36 @@ public final class Step7Sections {
                 }
                 // No forced needsUpdate: it would clear the
                 // injected renderChunks next setupRender.
-                sections += "secs=" + secs.length
+                StringBuilder ly = new StringBuilder();
+                for (int i = 0; i < 16; i++)
+                    if (layeredY[i] > 0)
+                        ly.append(i * 16).append(':')
+                                .append(layeredY[i])
+                                .append(',');
+                String camInfo = "?";
+                try {
+                    net.minecraft.client.Camera cam =
+                            minecraft.gameRenderer
+                                    .getMainCamera();
+                    net.minecraft.world.phys.Vec3 cp =
+                            cam.getPosition();
+                    int surf = minecraft.level.getHeight(
+                            net.minecraft.world.level.levelgen
+                                    .Heightmap.Types
+                                    .MOTION_BLOCKING,
+                            (int) Math.floor(px),
+                            (int) Math.floor(pz));
+                    camInfo = "cam=" + (int) cp.x + ","
+                            + (int) cp.y + "," + (int) cp.z
+                            + " camRot=" + (int) cam.getXRot()
+                            + "/" + (int) cam.getYRot()
+                            + " surf=" + surf
+                            + " layeredY=" + ly;
+                } catch (Throwable t) {
+                    camInfo = "camErr:" + t;
+                }
+                sections += camInfo
+                        + " secs=" + secs.length
                         + " dirty=" + dirty
                         + " layered=" + layered
                         + " empty=" + empty
@@ -645,7 +754,7 @@ public final class Step7Sections {
             } catch (Throwable t) {
                 sections = "err:" + t;
             }
-            plog("round70 inworld frames=" + inWorldFrames
+            plog("round72 inworld frames=" + inWorldFrames
                     + " ticks=" + inWorldTicks + " fps~" + fps
                     + " pos=" + (int) minecraft.player.getX()
                     + "," + (int) minecraft.player.getY()

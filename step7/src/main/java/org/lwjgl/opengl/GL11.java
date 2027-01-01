@@ -696,6 +696,17 @@ public final class GL11 {
         if (!GlNative.available) return;
         ensureFixedFunctionProgram();
         float[] mvp = multiply(projection.peek(), modelView.peek());
+        // Round 72: chunk pose translation must reach MVP;
+        // log modelview translation + projection terms so a
+        // lost/transposed chunk offset is visible in logs.
+        float[] mv72 = modelView.peek();
+        float[] pj72 = projection.peek();
+        vboDiag += " mvT=" + mv72[12] + "," + mv72[13]
+                + "," + mv72[14]
+                + " mvD=" + mv72[0] + "," + mv72[5] + ","
+                + mv72[10]
+                + " pj=" + pj72[0] + "," + pj72[5] + ","
+                + pj72[10] + "," + pj72[14];
         if (rotatedDefault()) mvp = multiply(displayMatrix(), mvp);
         GlNative.glUseProgram(ffProgram);
         GlNative.glUniformMatrix4fv(ffMvpLoc, 1, false,
