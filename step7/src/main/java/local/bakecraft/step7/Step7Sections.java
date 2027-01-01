@@ -175,6 +175,50 @@ public final class Step7Sections {
         GatedApply(Runnable b) { body = b; }
         public void run() { body.run(); }
     }
+    // Round 62: TextureManager apply resets every byPath
+    // texture (PreloadedTexture panorama/widgets/logo
+    // re-decode + re-upload). Round 61 XR: those tasks kept
+    // landing after dispatch, queue=8 at ProgressScreen
+    // memUsedMB=1490, queue=6 at LevelLoadingScreen 1532MB,
+    // level/player null, main stalled in heavy-apply so the
+    // square/percentage never presented. Tag them; pump
+    // defers them once world load dispatched until
+    // level+player exist. Proven GUI textures stay put.
+    private static final class DeferredTextureApply
+            implements Runnable {
+        final Runnable body;
+        DeferredTextureApply(Runnable b) { body = b; }
+        public void run() { body.run(); }
+    }
+    private static final java.util.concurrent.atomic.AtomicInteger
+            deferredTextureApplies =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private static volatile boolean levelReadyCached;
+    private static boolean levelReady() {
+        if (levelReadyCached) return true;
+        try {
+            Object level = minecraft.getClass()
+                    .getField("level").get(minecraft);
+            Object player = minecraft.getClass()
+                    .getField("player").get(minecraft);
+            if (level != null && player != null) {
+                levelReadyCached = true;
+                plog("round62 level ready, deferred texture"
+                        + " applies released queue="
+                        + heavyApplyQueue.size()
+                        + " deferred="
+                        + deferredTextureApplies.get()
+                        + " memUsedMB=" + memUsedMb() + "\n");
+                return true;
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+    private static long memUsedMb() {
+        Runtime r = Runtime.getRuntime();
+        return (r.totalMemory() - r.freeMemory())
+                / (1024L * 1024L);
+    }
     private static String heavyIncomplete() {
         StringBuilder sb = new StringBuilder("[");
         synchronized (heavyFutures) {
@@ -799,6 +843,10 @@ public final class Step7Sections {
                                     "BlockRenderDispatcher")))
                         reloadExecutor.execute(
                                 new GatedApply(task));
+                    else if (heavy && name.contains(
+                            "TextureManager"))
+                        reloadExecutor.execute(
+                                new DeferredTextureApply(task));
                     else reloadExecutor.execute(task);
                 }
             };
@@ -2224,6 +2272,21 @@ public final class Step7Sections {
                 deferred.add(r);
                 continue;
             }
+            if (r instanceof DeferredTextureApply
+                    && worldLoadThreadStarted
+                    && !levelReady()) {
+                deferred.add(r);
+                int n = deferredTextureApplies
+                        .incrementAndGet();
+                if (n == 1 || n % 20 == 0)
+                    plog("round62 deferred TextureManager"
+                            + " apply count=" + n
+                            + " queue=" + heavyApplyQueue.size()
+                            + " screen=" + screenName()
+                            + " memUsedMB=" + memUsedMb()
+                            + "\n");
+                continue;
+            }
             stage("heavy-apply");
             long t0 = System.currentTimeMillis();
             try { r.run(); } catch (Throwable t) {
@@ -2238,6 +2301,14 @@ public final class Step7Sections {
             if (dt > 200L && progress != null) progress.line(
                     "create-world heavy-apply slow ms=" + dt
                     + " queue=" + heavyApplyQueue.size() + "\n");
+            // Round 62: ModelManager apply ran 29s on XR and
+            // leaves bakery garbage resident into dispatch.
+            // Collect once after any multi-second apply.
+            if (dt > 5000L) {
+                System.gc();
+                plog("round62 gc after heavy-apply ms=" + dt
+                        + " memUsedMB=" + memUsedMb() + "\n");
+            }
             stage("heavy-apply-done");
         }
         for (Runnable d : deferred) heavyApplyQueue.add(d);
@@ -2452,7 +2523,10 @@ public final class Step7Sections {
         if (!fontRefreshed && "done".equals(heavyRestoreState)) {
             fontRefreshed = true;
             try {
-                registerProvenTextures();
+                // Round 62: proven textures already registered
+                // at heavy-done and TextureManager resets are
+                // deferred past dispatch, so do not register
+                // them again here.
                 if (progress != null) progress.line(
                         "world-load font preserved width="
                         + minecraft.font.width("Loading terrain")
@@ -2569,7 +2643,10 @@ public final class Step7Sections {
                     "world-load stage=dispatch from="
                     + worldLoadFrom + " heavy="
                     + heavyRestoreState + " elapsedMs="
-                    + (nowMs - worldLoadStartMs) + "\n");
+                    + (nowMs - worldLoadStartMs)
+                    + " memUsedMB=" + memUsedMb()
+                    + " queue=" + heavyApplyQueue.size()
+                    + "\n");
             watchdogAppend("world-load dispatch at " + nowMs
                     + " from=" + worldLoadFrom + " heavy="
                     + heavyRestoreState + "\n");
@@ -2737,6 +2814,10 @@ public final class Step7Sections {
                     progress.line("create-world stage=screen:"
                             + now + " heavyRestore="
                             + heavyRestoreState
+                            + " memUsedMB=" + memUsedMb()
+                            + " queue=" + heavyApplyQueue.size()
+                            + " deferredTex="
+                            + deferredTextureApplies.get()
                             + " memFreeMB=" + memFreeMb()
                             + " memMaxMB=" + memMaxMb() + "\n");
                 }
@@ -2747,6 +2828,10 @@ public final class Step7Sections {
             }
         }
         if (!worldLoadThreadStarted) pumpHeavyRestore();
+        // Round 62: once level+player exist, drain deferred
+        // TextureManager applies budgeted per frame.
+        else if (!heavyApplyQueue.isEmpty() && levelReady())
+            pumpHeavyRestore();
         // Drain the client's own task queue like its run loop
         // does: resource-reload apply stages (and the
         // LoadingOverlay clear) are queued on Minecraft's

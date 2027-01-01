@@ -217,3 +217,19 @@ Round 19: proven cube+logo around real TitleScreen (run 71 mac capacity-cancelle
 
 Polish list (Brandon Dec 31, 2026): panorama goes black after ~2s on title; version text bottom corner gains "(modded)" beside 1.16.5. Fix both in polish pass.
 Polish: text boxes (world name etc) do not bring up iOS keyboard, cannot name/enter text. Wire EditBox focus to UIKit keyboard / GLFW char input.
+
+Round 62 (Jan 1, 2027): round 61 XR saw dirt only, crashed, no
+square/percentage. Logs: font preserved width=78, heavy done
+113.7s, dispatch 128.8s, but TextureManager (excluded from
+counted completion) reload completed 205s and its apply tasks
+kept arriving after dispatch: queue=8 ProgressScreen
+memUsedMB=1490, queue=6 LevelLoadingScreen 1532MB, level/player
+null, DFU bootstrap still running. TextureManager apply resets
+every byPath texture (PreloadedTexture re-decode/re-upload).
+Fix: tag TextureManager apply tasks DeferredTextureApply; pump
+defers them after dispatch until level+player non-null, then
+drains budgeted per frame. Gated Item/Block unblocking kept.
+GC after multi-second heavy apply (ModelManager apply 29s).
+No second registerProvenTextures in yieldSleep. memUsedMB/
+queue/deferredTex logged at dispatch and loading screens.
+Font-preserve + mipmaps0 + renderDistance2 kept. XR-unproven.
