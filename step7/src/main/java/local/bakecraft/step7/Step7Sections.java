@@ -2530,8 +2530,18 @@ public final class Step7Sections {
     // Older-version data is passed through unfixed and
     // logged once - guard, not silent.
     private static volatile boolean identityDfuLogged;
+    public static java.util.concurrent.Executor
+            droppingExecutor() {
+        // DFU optimization tasks dropped: never run, so
+        // Worker-Bootstrap stops burning. Schemas/types
+        // still register synchronously in addFixers.
+        return new java.util.concurrent.Executor() {
+            public void execute(Runnable r) {}
+        };
+    }
     public static com.mojang.datafixers.DataFixer
-            identityDataFixer() {
+            wrapDataFixer(
+                    final com.mojang.datafixers.DataFixer real) {
         return new com.mojang.datafixers.DataFixer() {
             public <T> com.mojang.serialization.Dynamic<T> update(
                     com.mojang.datafixers.DSL.TypeReference type,
@@ -2549,22 +2559,7 @@ public final class Step7Sections {
             }
             public com.mojang.datafixers.schemas.Schema
                     getSchema(int version) {
-                return new com.mojang.datafixers.schemas
-                        .Schema(version, null) {
-                    public void registerTypes(
-                            com.mojang.datafixers.schemas
-                                    .Schema parent,
-                            java.util.Map<String,
-                                java.util.function.Supplier<
-                                    com.mojang.datafixers.types
-                                            .templates.TypeTemplate>>
-                                    types,
-                            java.util.Map<String,
-                                java.util.function.Supplier<
-                                    com.mojang.datafixers.types
-                                            .templates.TypeTemplate>>
-                                    entityTypes) {}
-                };
+                return real.getSchema(version);
             }
         };
     }

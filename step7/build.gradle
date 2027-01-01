@@ -1404,14 +1404,53 @@ class RewriteVisitor extends ClassVisitor {
                 name == 'createFixerUpper') {
             MethodVisitor mvDfu = super.visitMethod(access, name, desc, signature, exceptions)
             if (mvDfu != null) {
+                // Real builder+schemas (Util.fetchChoiceType
+                // needs getSchema), but build() gets a
+                // dropping executor so DFU optimization
+                // never runs on Worker-Bootstrap, and the
+                // result is wrapped identity-update.
                 mvDfu.visitCode()
+                mvDfu.visitTypeInsn(Opcodes.NEW,
+                    'com/mojang/datafixers/DataFixerBuilder')
+                mvDfu.visitInsn(Opcodes.DUP)
+                mvDfu.visitMethodInsn(Opcodes.INVOKESTATIC,
+                    'net/minecraft/SharedConstants',
+                    'getCurrentVersion',
+                    '()Lcom/mojang/bridge/game/GameVersion;',
+                    false)
+                mvDfu.visitMethodInsn(Opcodes.INVOKEINTERFACE,
+                    'com/mojang/bridge/game/GameVersion',
+                    'getWorldVersion', '()I', true)
+                mvDfu.visitMethodInsn(Opcodes.INVOKESPECIAL,
+                    'com/mojang/datafixers/DataFixerBuilder',
+                    '<init>', '(I)V', false)
+                mvDfu.visitVarInsn(Opcodes.ASTORE, 0)
+                mvDfu.visitVarInsn(Opcodes.ALOAD, 0)
+                mvDfu.visitMethodInsn(Opcodes.INVOKESTATIC,
+                    'net/minecraft/util/datafix/DataFixers',
+                    'addFixers',
+                    '(Lcom/mojang/datafixers/DataFixerBuilder;)V',
+                    false)
+                mvDfu.visitVarInsn(Opcodes.ALOAD, 0)
                 mvDfu.visitMethodInsn(Opcodes.INVOKESTATIC,
                     'local/bakecraft/step7/Step7Sections',
-                    'identityDataFixer',
-                    '()Lcom/mojang/datafixers/DataFixer;',
+                    'droppingExecutor',
+                    '()Ljava/util/concurrent/Executor;',
+                    false)
+                mvDfu.visitMethodInsn(Opcodes.INVOKEVIRTUAL,
+                    'com/mojang/datafixers/DataFixerBuilder',
+                    'build',
+                    '(Ljava/util/concurrent/Executor;)'
+                        + 'Lcom/mojang/datafixers/DataFixer;',
+                    false)
+                mvDfu.visitMethodInsn(Opcodes.INVOKESTATIC,
+                    'local/bakecraft/step7/Step7Sections',
+                    'wrapDataFixer',
+                    '(Lcom/mojang/datafixers/DataFixer;)'
+                        + 'Lcom/mojang/datafixers/DataFixer;',
                     false)
                 mvDfu.visitInsn(Opcodes.ARETURN)
-                mvDfu.visitMaxs(1, 0)
+                mvDfu.visitMaxs(3, 1)
                 mvDfu.visitEnd()
             }
             return null
