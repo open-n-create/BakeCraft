@@ -364,6 +364,45 @@ public final class Step7Sections {
                 catch (Throwable ignored) {}
                 plog("round69 smartCull off\n");
             }
+            // Round 70: round69 bfs=1, dirty=399, layered=1,
+            // pC=000. setupRender BFS only queues dirty
+            // sections it visits; visiting neighbors needs
+            // viewArea origins around the player +
+            // hasAllNeighbors + frustum. Player xChunk is
+            // never written client-side (server tracking
+            // field), so setupRender's reposition gate is
+            // unreliable after teleport. Force the vanilla
+            // state correct every frame: chunk coords,
+            // viewArea reposition (no-op if origins already
+            // right), sane fov. Then directly enqueue near
+            // dirty sections for compile and inject near
+            // sections into renderChunks so terrain draws
+            // even if BFS still stops at 1.
+            try {
+                minecraft.player.xChunk = (int) Math.floor(
+                        minecraft.player.getX() / 16.0);
+                minecraft.player.yChunk = (int) Math.floor(
+                        minecraft.player.getY() / 16.0);
+                minecraft.player.zChunk = (int) Math.floor(
+                        minecraft.player.getZ() / 16.0);
+                if (minecraft.options.fov < 30.0
+                        || minecraft.options.fov > 110.0) {
+                    plog("round70 fov fix "
+                            + minecraft.options.fov + "->70\n");
+                    minecraft.options.fov = 70.0;
+                }
+                Object va70 = fieldVal(
+                        minecraft.levelRenderer, "viewArea");
+                if (va70 != null) {
+                    va70.getClass().getMethod(
+                            "repositionCamera",
+                            double.class, double.class)
+                        .invoke(va70, minecraft.player.getX(),
+                                minecraft.player.getZ());
+                }
+            } catch (Throwable t) {
+                inWorldFail("round70 reposition", t);
+            }
             RenderSystem.enableTexture();
             RenderSystem.enableCull();
             RenderSystem.enableDepthTest();
@@ -464,7 +503,7 @@ public final class Step7Sections {
                         + " clientChunks=" + minecraft.level
                         .getChunkSource().getLoadedChunksCount();
             } catch (Throwable t) { eye = "err:" + t; }
-            String sections = "?";
+            String sections = "";
             try {
                 Object va = fieldVal(minecraft.levelRenderer,
                         "viewArea");
@@ -472,9 +511,16 @@ public final class Step7Sections {
                         "chunks");
                 int dirty = 0, layered = 0, empty = 0;
                 int nearDirty = 0;
+                int near = 0, nearNeighbors = 0;
+                int minOx = Integer.MAX_VALUE;
+                int maxOx = Integer.MIN_VALUE;
+                int minOz = Integer.MAX_VALUE;
+                int maxOz = Integer.MIN_VALUE;
                 double px = minecraft.player.getX();
                 double py = minecraft.player.getY();
                 double pz = minecraft.player.getZ();
+                java.util.List<Object> nearSecs =
+                        new java.util.ArrayList<Object>();
                 for (Object sec : secs) {
                     if (sec == null) continue;
                     net.minecraft.client.renderer.chunk
@@ -487,13 +533,21 @@ public final class Step7Sections {
                     else layered++;
                     net.minecraft.core.BlockPos o =
                             rc.getOrigin();
+                    minOx = Math.min(minOx, o.getX());
+                    maxOx = Math.max(maxOx, o.getX());
+                    minOz = Math.min(minOz, o.getZ());
+                    maxOz = Math.max(maxOz, o.getZ());
                     double dx = o.getX() + 8 - px;
                     double dy = o.getY() + 8 - py;
                     double dz = o.getZ() + 8 - pz;
-                    if (dx * dx + dy * dy + dz * dz < 2304.0
-                            && chunks <= 1) {
-                        rc.setDirty(false);
-                        nearDirty++;
+                    if (dx * dx + dy * dy + dz * dz < 4096.0) {
+                        near++;
+                        nearSecs.add(rc);
+                        try {
+                            if (rc.hasAllNeighbors())
+                                nearNeighbors++;
+                        } catch (Throwable ignored) {}
+                        if (rc.isDirty()) nearDirty++;
                     }
                 }
                 Object rcList = fieldVal(
@@ -502,17 +556,78 @@ public final class Step7Sections {
                 int bfs = rcList instanceof java.util.Collection
                         ? ((java.util.Collection) rcList).size()
                         : -1;
-                if (chunks <= 1 && nearDirty > 0) {
-                    try {
-                        minecraft.levelRenderer.needsUpdate();
-                    } catch (Throwable ignored) {}
+                // Round 70: direct compile enqueue + draw
+                // list injection for near sections. Vanilla
+                // compileChunksUntil drains chunksToCompile
+                // every renderLevel regardless of BFS;
+                // renderChunkLayer draws renderChunks.
+                int enqueued = 0, injected = 0;
+                try {
+                    Object toComp = fieldVal(
+                            minecraft.levelRenderer,
+                            "chunksToCompile");
+                    if (toComp instanceof java.util.Set) {
+                        for (Object rc : nearSecs) {
+                            if (((net.minecraft.client
+                                    .renderer.chunk
+                                    .ChunkRenderDispatcher
+                                    .RenderChunk) rc).isDirty()
+                                    && ((java.util.Set) toComp)
+                                            .add(rc))
+                                enqueued++;
+                        }
+                    }
+                } catch (Throwable ignored) {}
+                try {
+                    if (rcList instanceof java.util.List) {
+                        java.util.List list =
+                                (java.util.List) rcList;
+                        java.util.Set<Object> present =
+                                new java.util.HashSet<Object>();
+                        for (Object info : list) {
+                            present.add(fieldVal(info,
+                                    "chunk"));
+                        }
+                        Class<?> infoCls = Class.forName(
+                            "net.minecraft.client.renderer"
+                            + ".LevelRenderer$RenderChunkInfo");
+                        java.lang.reflect.Constructor<?> ctor =
+                                infoCls.getDeclaredConstructor(
+                            net.minecraft.client.renderer
+                                    .LevelRenderer.class,
+                            net.minecraft.client.renderer.chunk
+                                    .ChunkRenderDispatcher
+                                    .RenderChunk.class,
+                            net.minecraft.core.Direction.class,
+                            int.class);
+                        ctor.setAccessible(true);
+                        for (Object rc : nearSecs) {
+                            if (!present.contains(rc)) {
+                                list.add(ctor.newInstance(
+                                        minecraft.levelRenderer,
+                                        rc, null, 0));
+                                injected++;
+                            }
+                        }
+                    }
+                } catch (Throwable t) {
+                    sections = "injectErr:" + t + " ";
                 }
-                sections = "secs=" + secs.length
+                // No forced needsUpdate: it would clear the
+                // injected renderChunks next setupRender.
+                sections += "secs=" + secs.length
                         + " dirty=" + dirty
                         + " layered=" + layered
                         + " empty=" + empty
                         + " bfs=" + bfs
-                        + " redirtied=" + nearDirty
+                        + " near=" + near
+                        + " nearDirty=" + nearDirty
+                        + " nearNeighbors=" + nearNeighbors
+                        + " enqueued=" + enqueued
+                        + " injected=" + injected
+                        + " originsX=" + minOx + ".." + maxOx
+                        + " originsZ=" + minOz + ".." + maxOz
+                        + " fov=" + minecraft.options.fov
                         + " stats=" + minecraft.levelRenderer
                                 .getChunkStatistics()
                         + " rot=" + (int) minecraft.player
@@ -524,7 +639,7 @@ public final class Step7Sections {
             } catch (Throwable t) {
                 sections = "err:" + t;
             }
-            plog("round69 inworld frames=" + inWorldFrames
+            plog("round70 inworld frames=" + inWorldFrames
                     + " ticks=" + inWorldTicks + " fps~" + fps
                     + " pos=" + (int) minecraft.player.getX()
                     + "," + (int) minecraft.player.getY()
