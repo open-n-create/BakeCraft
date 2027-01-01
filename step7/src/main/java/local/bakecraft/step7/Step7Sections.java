@@ -351,6 +351,19 @@ public final class Step7Sections {
             // to default and HUD into main target (never
             // blitted): white sky, no HUD.
             RenderSystem.replayQueue();
+            // Round 69: smartCull BFS stops at sections whose
+            // compiled visibility is empty/uncompiled, so with
+            // async compile lagging only the camera section
+            // ever enters renderChunks (49 client chunks,
+            // rendered=1, toCompile=0). Vanilla's own
+            // smartCull=false path expands by frustum +
+            // hasAllNeighbors only.
+            if (minecraft.smartCull) {
+                minecraft.smartCull = false;
+                try { minecraft.levelRenderer.needsUpdate(); }
+                catch (Throwable ignored) {}
+                plog("round69 smartCull off\n");
+            }
             RenderSystem.enableTexture();
             RenderSystem.enableCull();
             RenderSystem.enableDepthTest();
@@ -451,7 +464,67 @@ public final class Step7Sections {
                         + " clientChunks=" + minecraft.level
                         .getChunkSource().getLoadedChunksCount();
             } catch (Throwable t) { eye = "err:" + t; }
-            plog("round68 inworld frames=" + inWorldFrames
+            String sections = "?";
+            try {
+                Object va = fieldVal(minecraft.levelRenderer,
+                        "viewArea");
+                Object[] secs = (Object[]) fieldVal(va,
+                        "chunks");
+                int dirty = 0, layered = 0, empty = 0;
+                int nearDirty = 0;
+                double px = minecraft.player.getX();
+                double py = minecraft.player.getY();
+                double pz = minecraft.player.getZ();
+                for (Object sec : secs) {
+                    if (sec == null) continue;
+                    net.minecraft.client.renderer.chunk
+                        .ChunkRenderDispatcher.RenderChunk rc =
+                        (net.minecraft.client.renderer.chunk
+                        .ChunkRenderDispatcher.RenderChunk) sec;
+                    if (rc.isDirty()) dirty++;
+                    if (rc.getCompiledChunk()
+                            .hasNoRenderableLayers()) empty++;
+                    else layered++;
+                    net.minecraft.core.BlockPos o =
+                            rc.getOrigin();
+                    double dx = o.getX() + 8 - px;
+                    double dy = o.getY() + 8 - py;
+                    double dz = o.getZ() + 8 - pz;
+                    if (dx * dx + dy * dy + dz * dz < 2304.0
+                            && chunks <= 1) {
+                        rc.setDirty(false);
+                        nearDirty++;
+                    }
+                }
+                Object rcList = fieldVal(
+                        minecraft.levelRenderer,
+                        "renderChunks");
+                int bfs = rcList instanceof java.util.Collection
+                        ? ((java.util.Collection) rcList).size()
+                        : -1;
+                if (chunks <= 1 && nearDirty > 0) {
+                    try {
+                        minecraft.levelRenderer.needsUpdate();
+                    } catch (Throwable ignored) {}
+                }
+                sections = "secs=" + secs.length
+                        + " dirty=" + dirty
+                        + " layered=" + layered
+                        + " empty=" + empty
+                        + " bfs=" + bfs
+                        + " redirtied=" + nearDirty
+                        + " stats=" + minecraft.levelRenderer
+                                .getChunkStatistics()
+                        + " rot=" + (int) minecraft.player
+                                .xRot + "/"
+                        + (int) minecraft.player.yRot
+                        + " velY=" + String.format("%.2f",
+                                minecraft.player
+                                .getDeltaMovement().y);
+            } catch (Throwable t) {
+                sections = "err:" + t;
+            }
+            plog("round69 inworld frames=" + inWorldFrames
                     + " ticks=" + inWorldTicks + " fps~" + fps
                     + " pos=" + (int) minecraft.player.getX()
                     + "," + (int) minecraft.player.getY()
@@ -464,6 +537,7 @@ public final class Step7Sections {
                     + " vboVerts=" + GL11.vboVertexCount()
                     + " draws=" + GL11.drawCallCount()
                     + " eye=" + eye
+                    + " " + sections
                     + " screen=" + screenName()
                     + " memUsedMB=" + memUsedMb()
                     + " glErr=0x" + Integer.toHexString(
