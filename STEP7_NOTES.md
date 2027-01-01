@@ -233,3 +233,19 @@ GC after multi-second heavy apply (ModelManager apply 29s).
 No second registerProvenTextures in yieldSleep. memUsedMB/
 queue/deferredTex logged at dispatch and loading screens.
 Font-preserve + mipmaps0 + renderDistance2 kept. XR-unproven.
+
+Round 63 (Jan 1, 2027): round 62 XR square visible, percentage
+invisible, crash ~4s later. Logs: heavy done 70.7s, dispatch
+1127MB, deferred TextureManager count 240, font width=78,
+LevelLoading mem 1368->1541MB, level/player null, DFU
+Worker-Bootstrap still burning PointFreeRule/TypeRewriteRule.
+Fixes: (1) build.gradle patches DataFixers.createFixerUpper()
+to Step7Sections.identityDataFixer() - no DFU builder/
+bootstrap tasks; same-version singleplayer needs no fixes,
+older-version data passed unfixed + logged once.
+(2) TextureManager applies deferred from heavy start (not
+just post-dispatch; reset blanks FontTexture, load is no-op),
+heavy-done ignores queue-only-deferred. (3) After heavy,
+rebuildFontGlyphs closes FontSet textures, clears glyphs,
+restitches digits/% offscreen, logs atlas ids before/after.
+XR-unproven.

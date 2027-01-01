@@ -2272,8 +2272,12 @@ public final class Step7Sections {
                 deferred.add(r);
                 continue;
             }
+            // Round 63: defer from heavy start, not just
+            // after dispatch. TextureManager apply resets
+            // every byPath texture; FontTexture.load is a
+            // no-op, so a reset before dispatch blanks the
+            // glyph atlas (round 62: square, no percentage).
             if (r instanceof DeferredTextureApply
-                    && worldLoadThreadStarted
                     && !levelReady()) {
                 deferred.add(r);
                 int n = deferredTextureApplies
@@ -2312,9 +2316,16 @@ public final class Step7Sections {
             stage("heavy-apply-done");
         }
         for (Runnable d : deferred) heavyApplyQueue.add(d);
+        // Round 63: deferred TextureManager applies stay
+        // queued until level+player; they must not block
+        // heavy-done / dispatch gate.
+        boolean queueOnlyDeferred = true;
+        for (Runnable r : heavyApplyQueue)
+            if (!(r instanceof DeferredTextureApply))
+                queueOnlyDeferred = false;
         if (heavyRestoreFuture != null
                 && heavyRestoreFuture.isDone()
-                && heavyApplyQueue.isEmpty()) {
+                && queueOnlyDeferred) {
             long ms = System.currentTimeMillis()
                     - heavyRestoreStartMs;
             if (heavyRestoreFuture
@@ -2509,6 +2520,102 @@ public final class Step7Sections {
         return new java.security.KeyPair(pub, priv);
     }
 
+    // Round 63: DataFixerUpper bootstrap (Worker-Bootstrap
+    // PointFreeRule/TypeRewriteRule hashCode) never finishes
+    // on XR and allocates through world load (round 62 mem
+    // 1368->1541MB at LevelLoadingScreen). Same-version
+    // 1.16.5 singleplayer needs no fixes: build.gradle
+    // patches DataFixers.createFixerUpper() to return this
+    // identity fixer, so no builder/bootstrap tasks exist.
+    // Older-version data is passed through unfixed and
+    // logged once - guard, not silent.
+    private static volatile boolean identityDfuLogged;
+    public static com.mojang.datafixers.DataFixer
+            identityDataFixer() {
+        return new com.mojang.datafixers.DataFixer() {
+            public <T> com.mojang.serialization.Dynamic<T> update(
+                    com.mojang.datafixers.DSL.TypeReference type,
+                    com.mojang.serialization.Dynamic<T> input,
+                    int version, int newVersion) {
+                if (version < newVersion
+                        && !identityDfuLogged) {
+                    identityDfuLogged = true;
+                    plog("round63 identity DFU: skipping fix "
+                            + version + "->" + newVersion
+                            + " type=" + type
+                            + " (older-version data unfixed)\n");
+                }
+                return input;
+            }
+        };
+    }
+
+    // Round 63 font: after heavy, close FontSet glyph
+    // textures, clear stitched glyphs, restitch digits/%
+    // by drawing offscreen on main thread. Logs atlas ids
+    // before/after so XR log proves new upload.
+    private static String fontAtlasIds(Object fontManager)
+            throws Exception {
+        StringBuilder sb = new StringBuilder();
+        java.lang.reflect.Field fsField = fontManager
+                .getClass().getDeclaredField("fontSets");
+        fsField.setAccessible(true);
+        java.util.Map sets = (java.util.Map) fsField
+                .get(fontManager);
+        for (Object set : sets.values()) {
+            java.lang.reflect.Field tField = set.getClass()
+                    .getDeclaredField("textures");
+            tField.setAccessible(true);
+            for (Object tex : (java.util.List) tField.get(set)) {
+                java.lang.reflect.Method getId = tex.getClass()
+                        .getMethod("getId");
+                sb.append(getId.invoke(tex)).append(',');
+            }
+        }
+        return sb.toString();
+    }
+
+    private static void rebuildFontGlyphs() throws Exception {
+        Object fm = findFieldOfType(minecraft,
+                "net.minecraft.client.gui.font.FontManager");
+        if (fm == null) {
+            plog("round63 font rebuild: no FontManager\n");
+            return;
+        }
+        String before = fontAtlasIds(fm);
+        java.lang.reflect.Field fsField = fm.getClass()
+                .getDeclaredField("fontSets");
+        fsField.setAccessible(true);
+        java.util.Map sets = (java.util.Map) fsField.get(fm);
+        for (Object set : sets.values()) {
+            java.lang.reflect.Field tField = set.getClass()
+                    .getDeclaredField("textures");
+            tField.setAccessible(true);
+            java.util.List textures =
+                    (java.util.List) tField.get(set);
+            for (Object tex : textures) {
+                try {
+                    tex.getClass().getMethod("close")
+                            .invoke(tex);
+                } catch (Throwable ignored) {}
+            }
+            textures.clear();
+            java.lang.reflect.Field gField = set.getClass()
+                    .getDeclaredField("glyphs");
+            gField.setAccessible(true);
+            ((java.util.Map) gField.get(set)).clear();
+        }
+        // Restitch digits/%/letters into fresh FontTexture.
+        PoseStack pose = new PoseStack();
+        minecraft.font.draw(pose,
+                "0123456789%Loading terrain",
+                -400f, -400f, 0xFFFFFF);
+        plog("round63 font rebuilt atlasBefore=" + before
+                + " atlasAfter=" + fontAtlasIds(fm)
+                + " width=" + minecraft.font.width("100%")
+                + " memUsedMB=" + memUsedMb() + "\n");
+    }
+
     public static void yieldSleep() {
         stage("doLoadLevel-wait");
         // Round 60: heavy apply queue stuck at 12 during
@@ -2523,15 +2630,11 @@ public final class Step7Sections {
         if (!fontRefreshed && "done".equals(heavyRestoreState)) {
             fontRefreshed = true;
             try {
-                // Round 62: proven textures already registered
-                // at heavy-done and TextureManager resets are
-                // deferred past dispatch, so do not register
-                // them again here.
-                if (progress != null) progress.line(
-                        "world-load font preserved width="
-                        + minecraft.font.width("Loading terrain")
-                        + "\n");
-            } catch (Throwable ignored) {}
+                rebuildFontGlyphs();
+            } catch (Throwable t) {
+                plog("FAIL round63 font rebuild\n"
+                        + VanillaSections.trace(t));
+            }
         }
         try { Thread.sleep(50L); }
         catch (InterruptedException e) {

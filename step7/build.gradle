@@ -1397,6 +1397,25 @@ class RewriteVisitor extends ClassVisitor {
         // Code attribute in Lifecycle, run #126 desktop).
         // Clear abstract/native so interface lifecycle()
         // declarations also get the stable body.
+        // Round 63: DFU bootstrap never finishes on XR,
+        // allocates through world load. Same-version
+        // singleplayer needs no fixes; identity fixer.
+        if (className == 'net/minecraft/util/datafix/DataFixers' &&
+                name == 'createFixerUpper') {
+            MethodVisitor mvDfu = super.visitMethod(access, name, desc, signature, exceptions)
+            if (mvDfu != null) {
+                mvDfu.visitCode()
+                mvDfu.visitMethodInsn(Opcodes.INVOKESTATIC,
+                    'local/bakecraft/step7/Step7Sections',
+                    'identityDataFixer',
+                    '()Lcom/mojang/datafixers/DataFixer;',
+                    false)
+                mvDfu.visitInsn(Opcodes.ARETURN)
+                mvDfu.visitMaxs(1, 0)
+                mvDfu.visitEnd()
+            }
+            return null
+        }
         boolean lifecyclePatch =
             (name == 'lifecycle' || name == 'experimental') &&
             desc == '()Lcom/mojang/serialization/Lifecycle;'
