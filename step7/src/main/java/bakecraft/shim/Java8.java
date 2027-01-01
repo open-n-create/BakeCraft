@@ -364,12 +364,27 @@ public final class Java8 {
         return (int) (bits ^ (bits >>> 32));
     }
 
+    // Double/Float.isFinite are Java 8; RoboVM rt lacks them.
+    // Round 66 XR: integrated server crashed in Entity.load
+    // (PlayerList.load -> placeNewPlayer) on Double.isFinite,
+    // killing the server at login: client in-world at saved
+    // y=4, chunks=1, no chunk packets after.
+    public static boolean isFinite(double value) {
+        return !Double.isNaN(value) && !Double.isInfinite(value);
+    }
+    public static boolean isFinite(float value) {
+        return !Float.isNaN(value) && !Float.isInfinite(value);
+    }
+
     public static int sum(int a, int b) { return a + b; }
     public static int max(int a, int b) { return a >= b ? a : b; }
     public static int min(int a, int b) { return a <= b ? a : b; }
     public static long sum(long a, long b) { return a + b; }
     public static long max(long a, long b) { return a >= b ? a : b; }
     public static long min(long a, long b) { return a <= b ? a : b; }
+    public static float sum(float a, float b) { return a + b; }
+    public static float max(float a, float b) { return Math.max(a, b); }
+    public static float min(float a, float b) { return Math.min(a, b); }
     public static double sum(double a, double b) { return a + b; }
     public static double max(double a, double b) { return Math.max(a, b); }
     public static double min(double a, double b) { return Math.min(a, b); }

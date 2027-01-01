@@ -821,9 +821,10 @@ class RewriteMethodVisitor extends MethodVisitor {
                 name == 'hashCode' && desc != '()I') {
             return ['bakecraft/shim/Java8', 'hashCode', desc]
         }
-        if (['java/lang/Integer', 'java/lang/Long', 'java/lang/Double'].contains(owner) &&
+        if (['java/lang/Integer', 'java/lang/Long', 'java/lang/Double',
+             'java/lang/Float'].contains(owner) &&
                 ['sum', 'max', 'min', 'compareUnsigned', 'divideUnsigned',
-                 'remainderUnsigned'].contains(name)) {
+                 'remainderUnsigned', 'isFinite'].contains(name)) {
             return ['bakecraft/shim/Java8', name, desc]
         }
         if (owner == 'java/lang/Math' &&
