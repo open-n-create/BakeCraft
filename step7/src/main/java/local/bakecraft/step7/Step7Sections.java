@@ -359,8 +359,13 @@ public final class Step7Sections {
             inWorldDiagFrames = inWorldFrames;
             int chunks = -1;
             try {
-                chunks = minecraft.levelRenderer
-                        .countRenderedChunks();
+                java.lang.reflect.Method m = minecraft
+                        .levelRenderer.getClass()
+                        .getDeclaredMethod(
+                                "countRenderedChunks");
+                m.setAccessible(true);
+                chunks = (Integer) m.invoke(
+                        minecraft.levelRenderer);
             } catch (Throwable ignored) {}
             plog("round66 inworld frames=" + inWorldFrames
                     + " ticks=" + inWorldTicks + " fps~" + fps
