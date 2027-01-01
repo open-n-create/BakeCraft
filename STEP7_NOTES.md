@@ -267,3 +267,20 @@ patches AbstractChannel.newId() to Step7Sections
 done line logs round64 handoff level/player/mem.
 DFU/deferral/font/mipmaps0/render2/vanilla/COPY LOGS kept.
 XR-unproven.
+
+Round 65 (Jan 1, 2027): round 64 XR LevelLoadingScreen 100%
+with percentage visible first time, sat at 100%, no terrain.
+Logs: channel ids seq0-2, server ticking, Netty Local Client
+idle takeTask, handoff level=false player=false 925MB rising
+1198MB. Cause proven from bytecode: doLoadLevel sends
+handshake+login right after async connectToLocalServer;
+channel not open, Connection.send queues both; only
+Connection.tick() flushQueue sends them, called by vanilla
+Minecraft.tick() on pendingConnection. Our render loop never
+called minecraft.tick()/connection.tick(), and pumpClientTasks
+was gated off once worldLoadThreadStarted. Fix: tick
+pendingConnection every frame after dispatch, pump client
+tasks unconditionally (game packets reschedule onto Minecraft
+executor), round65 join state log (listener/queue/sent/recv/
+channel/level/player/screen, on change + 5s), guard screen
+null after handleLogin setScreen(null). XR-unproven.

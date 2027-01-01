@@ -214,6 +214,61 @@ public final class Step7Sections {
         } catch (Throwable ignored) {}
         return false;
     }
+    // Round 65: vanilla Minecraft.tick() ticks
+    // pendingConnection; Connection.tick() flushes the
+    // outgoing queue. doLoadLevel sends handshake+login
+    // right after async connectToLocalServer, channel not
+    // open yet, so both queue. Our render loop never called
+    // minecraft.tick()/connection.tick(), so login never
+    // left the client (round64: 100%, server ticking,
+    // Netty Local Client idle, level/player null).
+    private static String lastJoinState = "";
+    private static long lastJoinLogMs;
+    private static Object fieldVal(Object o, String name) {
+        try {
+            java.lang.reflect.Field f =
+                o.getClass().getDeclaredField(name);
+            f.setAccessible(true);
+            return f.get(o);
+        } catch (Throwable t) { return null; }
+    }
+    private static void tickPendingConnection() {
+        if (minecraft == null) return;
+        try {
+            Object conn = fieldVal(minecraft,
+                "pendingConnection");
+            if (conn == null) return;
+            Object listener = fieldVal(conn,
+                "packetListener");
+            Object queue = fieldVal(conn, "queue");
+            Object channel = fieldVal(conn, "channel");
+            String state = "listener=" + (listener == null
+                    ? "null"
+                    : listener.getClass().getSimpleName())
+                + " queue=" + (queue instanceof
+                    java.util.Collection
+                    ? ((java.util.Collection) queue).size()
+                    : -1)
+                + " sent=" + fieldVal(conn, "sentPackets")
+                + " recv=" + fieldVal(conn,
+                    "receivedPackets")
+                + " channel=" + (channel == null ? "null"
+                    : channel.getClass().getSimpleName())
+                + " " + levelPlayerState()
+                + " screen=" + screenName();
+            long now = System.currentTimeMillis();
+            if (!state.equals(lastJoinState)
+                    || now - lastJoinLogMs >= 5000L) {
+                lastJoinState = state;
+                lastJoinLogMs = now;
+                plog("round65 join " + state + "\n");
+            }
+            conn.getClass().getMethod("tick").invoke(conn);
+        } catch (Throwable t) {
+            plog("FAIL round65 connection tick\n"
+                + VanillaSections.trace(t));
+        }
+    }
     private static long memUsedMb() {
         Runtime r = Runtime.getRuntime();
         return (r.totalMemory() - r.freeMemory())
@@ -433,7 +488,8 @@ public final class Step7Sections {
     }
 
     public static boolean minecraftReady() {
-        return minecraft != null && minecraft.screen != null
+        return minecraft != null
+                && (minecraft.screen != null || levelReadyCached)
                 && (initDone || fallbackReady);
     }
     public static boolean initSettled() { return initDone || initFailed; }
@@ -3003,13 +3059,16 @@ public final class Step7Sections {
         // an overlay is up. Without this the real TitleScreen
         // renders but Singleplayer taps do nothing (desktop
         // round 8: tap -> TitleScreen).
-        if (!worldLoadThreadStarted && !waitingForHeavy)
+        if (!waitingForHeavy)
             pumpClientTasks(8L, "frame");
+        // Round 65: flush handshake/login + keepalive etc.
+        if (worldLoadThreadStarted) tickPendingConnection();
         long nowMs = System.currentTimeMillis();
         if (nowMs - lastScreenTickMs >= 50L) {
             lastScreenTickMs = nowMs;
             stage("screen-tick-" + screenName());
-            minecraft.screen.tick();
+            if (minecraft.screen != null)
+                minecraft.screen.tick();
             stage("screen-tick-done");
         }
         // Round 38: start heavy restore at the title screen
@@ -3056,7 +3115,10 @@ public final class Step7Sections {
         int mouseY = scale > 0 ? (int) (GLFW.cursorY() / scale) : 0;
         PoseStack pose = new PoseStack();
         stage("screen-render-" + screenName());
-        minecraft.screen.render(pose, mouseX, mouseY, 1.0f);
+        if (minecraft.screen != null)
+            minecraft.screen.render(pose, mouseX, mouseY, 1.0f);
+        else if (levelReady())
+            stage("in-world-screen-null");
         stage("screen-render-done");
         if (titleScreen) {
             if (!titleProbeLogged) screenPixel = pixelProbe();
