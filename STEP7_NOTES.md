@@ -284,3 +284,19 @@ tasks unconditionally (game packets reschedule onto Minecraft
 executor), round65 join state log (listener/queue/sent/recv/
 channel/level/player/screen, on change + 5s), guard screen
 null after handleLogin setScreen(null). XR-unproven.
+
+Round 66 (Jan 1, 2027): round 65 XR JOINED - loading closed,
+dark gray screen, screen=none, watchdog level=ClientLevel
+player=LocalPlayer ~997MB, server ticking. Gray = Main 0.1
+clear, render loop only drew screens. Vanilla runTick
+(bytecode): timer advance -> minecraft.tick() per 50ms ->
+clear/bind mainRenderTarget -> gameRenderer.render(partial,
+nanos, true) which draws renderLevel + Gui HUD + overlay +
+screen. Fix: inWorld (level+player) -> tick accumulator
+20tps cap 3/frame drop backlog (tick also ticks screen/gui/
+gameMode/levelRenderer/entities/connection, no double screen
+tick), gameRenderer.render straight to default FBO Main bound
+(skip mainRenderTarget blit; renderLevel rebinds no targets),
+guarded tick/render with FAIL round66 traces, round66 inworld
+diag 5s (frames/ticks/fps/pos/chunks/mem/glErr), watchdog
+beats while in-world. XR-unproven.

@@ -269,6 +269,111 @@ public final class Step7Sections {
                 + VanillaSections.trace(t));
         }
     }
+    // Round 66: player is IN WORLD (round 65 join proved:
+    // ReceivingLevelScreen -> screen none, level=ClientLevel
+    // player=LocalPlayer) but render loop only drew screens,
+    // so gray clear. Vanilla runTick: timer advance ->
+    // minecraft.tick() per 50ms -> clear/bind main target ->
+    // gameRenderer.render(partial, nanos, true), which
+    // itself draws renderLevel + Gui HUD + overlay + screen.
+    // Slice: tick at 20tps (cap 3/frame, drop backlog so a
+    // slow frame can't spiral), render gameRenderer straight
+    // to the default FBO Main already bound (skip
+    // mainRenderTarget blit shader risk; renderLevel does
+    // not rebind targets). Guarded: a throwing tick/render
+    // logs and the loop (COPY LOGS) stays alive.
+    private static long inWorldTickAccumMs;
+    private static long inWorldLastFrameMs;
+    private static long inWorldFrames;
+    private static long inWorldTicks;
+    private static long inWorldDiagMs;
+    private static long inWorldDiagFrames;
+    private static boolean inWorldFirstFrameLogged;
+    private static long lastInWorldFailLogMs;
+    private static boolean inWorld() {
+        return minecraft != null && minecraft.level != null
+                && minecraft.player != null;
+    }
+    private static void inWorldFail(String where, Throwable t) {
+        long now = System.currentTimeMillis();
+        if (now - lastInWorldFailLogMs >= 5000L) {
+            lastInWorldFailLogMs = now;
+            plog("FAIL round66 " + where + " frames="
+                    + inWorldFrames + " ticks=" + inWorldTicks
+                    + " screen=" + screenName() + "\n"
+                    + VanillaSections.trace(t));
+        }
+    }
+    private static float tickInWorld() {
+        long now = System.currentTimeMillis();
+        if (inWorldLastFrameMs == 0) inWorldLastFrameMs = now;
+        inWorldTickAccumMs += now - inWorldLastFrameMs;
+        inWorldLastFrameMs = now;
+        int n = 0;
+        while (inWorldTickAccumMs >= 50L && n < 3) {
+            inWorldTickAccumMs -= 50L;
+            n++;
+            stage("inworld-tick");
+            try {
+                minecraft.tick();
+                inWorldTicks++;
+            } catch (Throwable t) {
+                inWorldFail("minecraft.tick", t);
+                break;
+            }
+        }
+        if (inWorldTickAccumMs >= 50L)
+            inWorldTickAccumMs = 49L; // drop backlog
+        return inWorldTickAccumMs / 50.0f;
+    }
+    private static void renderInWorld(float partial) {
+        stage("inworld-render");
+        try {
+            RenderSystem.enableTexture();
+            RenderSystem.enableCull();
+            minecraft.gameRenderer.render(partial,
+                    System.nanoTime(), true);
+            inWorldFrames++;
+            if (!inWorldFirstFrameLogged) {
+                inWorldFirstFrameLogged = true;
+                plog("round66 first inworld frame partial="
+                        + partial + " pos="
+                        + (int) minecraft.player.getX() + ","
+                        + (int) minecraft.player.getY() + ","
+                        + (int) minecraft.player.getZ()
+                        + " memUsedMB=" + memUsedMb()
+                        + " glErr=0x" + Integer.toHexString(
+                                GL11.glGetError()) + "\n");
+            }
+        } catch (Throwable t) {
+            inWorldFail("gameRenderer.render", t);
+        }
+        stage("inworld-render-done");
+        long now = System.currentTimeMillis();
+        if (now - inWorldDiagMs >= 5000L) {
+            long dt = Math.max(1L, now - inWorldDiagMs);
+            long fps = inWorldDiagMs == 0 ? 0
+                    : (inWorldFrames - inWorldDiagFrames)
+                            * 1000L / dt;
+            inWorldDiagMs = now;
+            inWorldDiagFrames = inWorldFrames;
+            int chunks = -1;
+            try {
+                chunks = minecraft.levelRenderer
+                        .countRenderedChunks();
+            } catch (Throwable ignored) {}
+            plog("round66 inworld frames=" + inWorldFrames
+                    + " ticks=" + inWorldTicks + " fps~" + fps
+                    + " pos=" + (int) minecraft.player.getX()
+                    + "," + (int) minecraft.player.getY()
+                    + "," + (int) minecraft.player.getZ()
+                    + " chunks=" + chunks
+                    + " screen=" + screenName()
+                    + " memUsedMB=" + memUsedMb()
+                    + " glErr=0x" + Integer.toHexString(
+                            GL11.glGetError()) + "\n");
+        }
+    }
     private static long memUsedMb() {
         Runtime r = Runtime.getRuntime();
         return (r.totalMemory() - r.freeMemory())
@@ -370,6 +475,7 @@ public final class Step7Sections {
                     catch (InterruptedException e) { return; }
                     long now = System.currentTimeMillis();
                     boolean inWindow = worldLoadRunning
+                            || levelReadyCached
                             || (worldLoadDoneMs > 0
                                     && now - worldLoadDoneMs
                                             < 120000L);
@@ -3063,13 +3169,22 @@ public final class Step7Sections {
             pumpClientTasks(8L, "frame");
         // Round 65: flush handshake/login + keepalive etc.
         if (worldLoadThreadStarted) tickPendingConnection();
-        long nowMs = System.currentTimeMillis();
-        if (nowMs - lastScreenTickMs >= 50L) {
-            lastScreenTickMs = nowMs;
-            stage("screen-tick-" + screenName());
-            if (minecraft.screen != null)
-                minecraft.screen.tick();
-            stage("screen-tick-done");
+        // Round 66: in-world, minecraft.tick() ticks screen,
+        // gui, gameMode, levelRenderer, level entities and
+        // pendingConnection itself; don't double-tick screen.
+        boolean inWorldNow = inWorld();
+        float inWorldPartial = 1.0f;
+        if (inWorldNow) {
+            inWorldPartial = tickInWorld();
+        } else {
+            long nowMs = System.currentTimeMillis();
+            if (nowMs - lastScreenTickMs >= 50L) {
+                lastScreenTickMs = nowMs;
+                stage("screen-tick-" + screenName());
+                if (minecraft.screen != null)
+                    minecraft.screen.tick();
+                stage("screen-tick-done");
+            }
         }
         // Round 38: start heavy restore at the title screen
         // (once light init is done) instead of on
@@ -3114,12 +3229,18 @@ public final class Step7Sections {
         int mouseX = scale > 0 ? (int) (GLFW.cursorX() / scale) : 0;
         int mouseY = scale > 0 ? (int) (GLFW.cursorY() / scale) : 0;
         PoseStack pose = new PoseStack();
-        stage("screen-render-" + screenName());
-        if (minecraft.screen != null)
-            minecraft.screen.render(pose, mouseX, mouseY, 1.0f);
-        else if (levelReady())
-            stage("in-world-screen-null");
-        stage("screen-render-done");
+        if (inWorldNow) {
+            // GameRenderer.render draws level + HUD + overlay
+            // + screen; our gui-ortho above is overwritten by
+            // its own projection setup, same as vanilla.
+            renderInWorld(inWorldPartial);
+        } else {
+            stage("screen-render-" + screenName());
+            if (minecraft.screen != null)
+                minecraft.screen.render(pose, mouseX, mouseY,
+                        1.0f);
+            stage("screen-render-done");
+        }
         if (titleScreen) {
             if (!titleProbeLogged) screenPixel = pixelProbe();
             if (!titleProbeLogged && progress != null) {
@@ -3155,7 +3276,7 @@ public final class Step7Sections {
         // null) from its render once the reload future lands and
         // the fade completes; MouseHandler ignores screen clicks
         // while it is up, so it must render every frame.
-        if (minecraft.getOverlay() != null) {
+        if (!inWorldNow && minecraft.getOverlay() != null) {
             stage("overlay-render");
             minecraft.getOverlay().render(pose, mouseX, mouseY, 1.0f);
             stage("overlay-render-done");
