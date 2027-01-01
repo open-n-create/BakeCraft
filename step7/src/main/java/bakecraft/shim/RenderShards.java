@@ -66,6 +66,22 @@ public final class RenderShards {
     }
 
     public static void bindMainTarget() {
+        // Round 67: in-world, output shards must bind the real
+        // main target like vanilla (level+HUD render there, then
+        // blitToScreen presents). Binding default here sent chunk
+        // layers to screen while Gui blits went to the main
+        // target, so HUD never presented. Before join (title
+        // path, instance/target/level null) keep default FBO.
+        try {
+            net.minecraft.client.Minecraft mc =
+                    net.minecraft.client.Minecraft.getInstance();
+            if (mc != null && mc.level != null
+                    && mc.player != null
+                    && mc.getMainRenderTarget() != null) {
+                mc.getMainRenderTarget().bindWrite(false);
+                return;
+            }
+        } catch (Throwable ignored) {}
         // GL30 shim translates framebuffer 0 to the captured GLKView
         // default FBO (desktop semantics vanilla assumes).
         GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);

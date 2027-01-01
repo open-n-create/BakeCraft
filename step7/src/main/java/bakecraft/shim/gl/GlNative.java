@@ -100,6 +100,8 @@ public final class GlNative {
     @Bridge(symbol = "glEnableVertexAttribArray") public static native void glEnableVertexAttribArray(int i);
     @Bridge(symbol = "glDisableVertexAttribArray") public static native void glDisableVertexAttribArray(int i);
     @Bridge(symbol = "glVertexAttribPointer") public static native void glVertexAttribPointer(int i, int size, int type, boolean norm, int stride, @Pointer long off);
+    @Bridge(symbol = "glVertexAttrib4f") public static native void glVertexAttrib4f(int i, float x, float y, float z, float w);
+    @Bridge(symbol = "glVertexAttrib2f") public static native void glVertexAttrib2f(int i, float x, float y);
     @Bridge(symbol = "glUniform1i") public static native void glUniform1i(int loc, int v);
     @Bridge(symbol = "glUniform1f") public static native void glUniform1f(int loc, float v);
     @Bridge(symbol = "glUniform2f") public static native void glUniform2f(int loc, float a, float b);

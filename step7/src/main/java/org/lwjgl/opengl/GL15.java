@@ -10,6 +10,10 @@ public final class GL15 {
     public static final int GL_STREAM_DRAW = 0x88E0;
     public static int glGenBuffers() { return GlNative.genOne(1); }
     public static void glBindBuffer(int target, int buffer) {
+        // Round 67: GL11 must know when client-array pointers are
+        // actually VBO offsets (chunk VertexBuffer draws).
+        if (target == GL_ARRAY_BUFFER)
+            GL11.setBoundArrayBuffer(buffer);
         if (GlNative.available) GlNative.glBindBuffer(target, buffer);
     }
     public static void glBufferData(int target, ByteBuffer data, int usage) {

@@ -326,14 +326,59 @@ public final class Step7Sections {
             inWorldTickAccumMs = 49L; // drop backlog
         return inWorldTickAccumMs / 50.0f;
     }
+    private static String pixelProbeAt(int fx, int fy) {
+        try {
+            int fbW = GLFW.getFramebufferWidth();
+            int fbH = GLFW.getFramebufferHeight();
+            java.nio.ByteBuffer buf =
+                    java.nio.ByteBuffer.allocate(4);
+            GL11.glReadPixels(Math.max(0, fbW * fx / 8),
+                    Math.max(0, fbH * fy / 8), 1, 1,
+                    GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buf);
+            return (buf.get(0) & 0xFF) + "," + (buf.get(1) & 0xFF)
+                    + "," + (buf.get(2) & 0xFF);
+        } catch (Throwable t) {
+            return "err";
+        }
+    }
     private static void renderInWorld(float partial) {
         stage("inworld-render");
+        int errPre = GL11.glGetError();
         try {
+            // Round 67: vanilla runTick binds main target,
+            // gameRenderer draws level+HUD there, unbind +
+            // blitToScreen presents. Round 66 rendered level
+            // to default and HUD into main target (never
+            // blitted): white sky, no HUD.
+            RenderSystem.replayQueue();
             RenderSystem.enableTexture();
             RenderSystem.enableCull();
+            RenderSystem.enableDepthTest();
+            com.mojang.blaze3d.pipeline.RenderTarget main =
+                    minecraft.getMainRenderTarget();
+            if (main != null) main.bindWrite(true);
             minecraft.gameRenderer.render(partial,
                     System.nanoTime(), true);
+            int errRender = GL11.glGetError();
+            if (main != null) {
+                main.unbindWrite();
+                main.blitToScreen(
+                        minecraft.getWindow().getWidth(),
+                        minecraft.getWindow().getHeight());
+            }
             inWorldFrames++;
+            if (inWorldFrames % 300 == 1) {
+                plog("round67 present errPre=0x"
+                        + Integer.toHexString(errPre)
+                        + " errRender=0x"
+                        + Integer.toHexString(errRender)
+                        + " errBlit=0x" + Integer.toHexString(
+                                GL11.glGetError())
+                        + " pxCenter=" + pixelProbeAt(4, 4)
+                        + " pxCorner=" + pixelProbeAt(1, 1)
+                        + " pxHud=" + pixelProbeAt(4, 0)
+                        + " " + GL11.vboDiag() + "\n");
+            }
             if (!inWorldFirstFrameLogged) {
                 inWorldFirstFrameLogged = true;
                 plog("round66 first inworld frame partial="
@@ -367,12 +412,43 @@ public final class Step7Sections {
                 chunks = (Integer) m.invoke(
                         minecraft.levelRenderer);
             } catch (Throwable ignored) {}
-            plog("round66 inworld frames=" + inWorldFrames
+            int toCompile = -1;
+            try {
+                Object s = fieldVal(minecraft.levelRenderer,
+                        "chunksToCompile");
+                if (s instanceof java.util.Collection)
+                    toCompile = ((java.util.Collection) s)
+                            .size();
+            } catch (Throwable ignored) {}
+            String atlas = "?";
+            try {
+                AbstractTexture at = minecraft
+                        .getTextureManager().getTexture(
+                                new ResourceLocation("minecraft",
+                                        "textures/atlas"
+                                                + "/blocks.png"));
+                atlas = at == null ? "null" : "" + at.getId();
+            } catch (Throwable ignored) {}
+            String mainInfo = "?";
+            try {
+                com.mojang.blaze3d.pipeline.RenderTarget mt =
+                        minecraft.getMainRenderTarget();
+                mainInfo = mt.width + "x" + mt.height
+                        + " tex=" + mt.getColorTextureId()
+                        + " fbo=" + mt.frameBufferId;
+            } catch (Throwable ignored) {}
+            plog("round67 inworld frames=" + inWorldFrames
                     + " ticks=" + inWorldTicks + " fps~" + fps
                     + " pos=" + (int) minecraft.player.getX()
                     + "," + (int) minecraft.player.getY()
                     + "," + (int) minecraft.player.getZ()
                     + " chunks=" + chunks
+                    + " toCompile=" + toCompile
+                    + " atlasTex=" + atlas
+                    + " main=" + mainInfo
+                    + " vboDraws=" + GL11.vboDrawCount()
+                    + " vboVerts=" + GL11.vboVertexCount()
+                    + " draws=" + GL11.drawCallCount()
                     + " screen=" + screenName()
                     + " memUsedMB=" + memUsedMb()
                     + " glErr=0x" + Integer.toHexString(
@@ -3221,7 +3297,9 @@ public final class Step7Sections {
             GL11.glClear(GL11.GL_DEPTH_BUFFER_BIT);
             if (!titleProbeLogged) cubePixel = pixelProbe();
         }
-        applyGuiOrtho();
+        // Round 67: in-world GameRenderer owns projection/state;
+        // gui-ortho here disabled depth/cull before level draw.
+        if (!inWorldNow) applyGuiOrtho();
         if (titleScreen) {
             // Round 22: logo BEFORE the real screen so vanilla
             // splash (drawn inside screen.render) paints over

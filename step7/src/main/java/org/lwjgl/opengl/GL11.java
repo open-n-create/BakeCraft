@@ -155,6 +155,24 @@ public final class GL11 {
     private static long drawCalls, verticesDrawn;
     public static long drawCallCount() { return drawCalls; }
     public static long vertexCount() { return verticesDrawn; }
+    // Round 67: chunk VertexBuffer draws bind a VBO then set
+    // client-array pointers to small byte offsets into it
+    // (VertexFormat.setupBufferState(0): pos@0 color@12 uv@16
+    // lightmap@24 stride 28). The FF expansion resolved those
+    // offsets as client memory, got null, and drew every chunk
+    // vertex at fallback 0,0,0 white uv0,0: degenerate terrain,
+    // sky/fog white screen, Java expansion of every chunk vert
+    // per frame (fps~4). Track the bound array buffer and draw
+    // VBOs natively through the FF shader + a quad index buffer.
+    private static int boundArrayBuffer;
+    private static long vboDraws, vboVerts;
+    private static String vboDiag = "vbo: none yet";
+    public static void setBoundArrayBuffer(int buffer) {
+        boundArrayBuffer = buffer;
+    }
+    public static long vboDrawCount() { return vboDraws; }
+    public static long vboVertexCount() { return vboVerts; }
+    public static String vboDiag() { return vboDiag; }
 
     private static class PointerState {
         boolean enabled; int size, type, stride; long address;
@@ -647,10 +665,111 @@ public final class GL11 {
     }
 
     public static void glActiveTexture(int unit) { GL13.glActiveTexture(unit); }
+    private static int quadIndexBuffer, quadIndexCapacity;
+    private static void drawVbo(int mode, int first, int count) {
+        vboDraws++;
+        vboVerts += count;
+        PointerState texPtr = texPtrs[0];
+        boolean useTex = texEnabled && texPtr.enabled
+                && boundTexture != 0;
+        vboDiag = "vbo draw mode=" + mode + " count=" + count
+                + " buf=" + boundArrayBuffer
+                + " stride=" + vertexPtr.stride
+                + " posOff=" + vertexPtr.address
+                + " colOff=" + (colorPtr.enabled
+                        ? colorPtr.address : -1)
+                + " uvOff=" + (texPtr.enabled
+                        ? texPtr.address : -1)
+                + " useTex=" + useTex
+                + " boundTex=" + boundTexture;
+        if (!GlNative.available) return;
+        ensureFixedFunctionProgram();
+        float[] mvp = multiply(projection.peek(), modelView.peek());
+        if (rotatedDefault()) mvp = multiply(displayMatrix(), mvp);
+        GlNative.glUseProgram(ffProgram);
+        GlNative.glUniformMatrix4fv(ffMvpLoc, 1, false,
+                GlNative.floatsPtr(mvp, 0, 16));
+        GlNative.glUniform1i(ffUseTexLoc, useTex ? 1 : 0);
+        GlNative.glUniform1f(ffAlphaRefLoc,
+                alphaEnabled && alphaFunc == GL_GREATER
+                        ? alphaRef : -1f);
+        GlNative.glUniform1i(ffTexLoc, 0);
+        if (useTex) {
+            GlNative.glActiveTexture(GL_TEXTURE0);
+            GlNative.glBindTexture(GL_TEXTURE_2D, boundTexture);
+        }
+        // Attribs straight from the bound chunk VBO. Lightmap
+        // (unit 2) ignored: vertex color carries shading.
+        GlNative.glBindBuffer(0x8892, boundArrayBuffer);
+        GlNative.glEnableVertexAttribArray(0);
+        GlNative.glVertexAttribPointer(0, vertexPtr.size,
+                vertexPtr.type, false, vertexPtr.stride,
+                vertexPtr.address);
+        if (colorPtr.enabled) {
+            GlNative.glEnableVertexAttribArray(1);
+            GlNative.glVertexAttribPointer(1, colorPtr.size,
+                    colorPtr.type,
+                    colorPtr.type == GL_UNSIGNED_BYTE,
+                    colorPtr.stride, colorPtr.address);
+        } else {
+            GlNative.glDisableVertexAttribArray(1);
+            GlNative.glVertexAttrib4f(1, currentColor[0],
+                    currentColor[1], currentColor[2],
+                    currentColor[3]);
+        }
+        if (texPtr.enabled) {
+            GlNative.glEnableVertexAttribArray(2);
+            GlNative.glVertexAttribPointer(2, texPtr.size,
+                    texPtr.type, false, texPtr.stride,
+                    texPtr.address);
+        } else {
+            GlNative.glDisableVertexAttribArray(2);
+            GlNative.glVertexAttrib2f(2, 0f, 0f);
+        }
+        if (mode == GL_QUADS) {
+            int quads = count / 4;
+            if (quadIndexBuffer == 0)
+                quadIndexBuffer = GlNative.genOne(1);
+            if (quads > quadIndexCapacity) {
+                int cap = Math.max(quads, 16384);
+                int[] idx = new int[cap * 6];
+                for (int q = 0; q < cap; q++) {
+                    int b = q * 4, o = q * 6;
+                    idx[o] = b; idx[o + 1] = b + 1;
+                    idx[o + 2] = b + 2; idx[o + 3] = b;
+                    idx[o + 4] = b + 2; idx[o + 5] = b + 3;
+                }
+                GlNative.glBindBuffer(0x8893, quadIndexBuffer);
+                GlNative.glBufferData(0x8893,
+                        (long) idx.length * 4L,
+                        GlNative.intsPtr(idx, 0, idx.length),
+                        0x88E4);
+                quadIndexCapacity = cap;
+            } else {
+                GlNative.glBindBuffer(0x8893, quadIndexBuffer);
+            }
+            // Index buffer is built from vertex 0; chunk draws
+            // use first=0. Offset into it for nonzero first.
+            GlNative.glDrawElements(GL_TRIANGLES, quads * 6,
+                    GL_UNSIGNED_INT,
+                    (long) (first / 4) * 6L * 4L);
+            GlNative.glBindBuffer(0x8893, 0);
+        } else {
+            GlNative.glDrawArrays(mode, first, count);
+        }
+        for (int a = 0; a < 3; a++)
+            GlNative.glDisableVertexAttribArray(a);
+        GlNative.glUseProgram(0);
+    }
     public static void glDrawArrays(int mode, int first, int count) {
         drawCalls++;
         verticesDrawn += count;
         if (count <= 0) return;
+        if (vertexPtr.enabled && boundArrayBuffer != 0
+                && MemoryUtil.resolve(vertexPtr.address) == null) {
+            drawVbo(mode, first, count);
+            return;
+        }
         if (!vertexPtr.enabled) {
             // Direct GLES draw (Step 4 chunk path: vertex attrib arrays,
             // no client arrays). Fixed-function emulation only kicks in
