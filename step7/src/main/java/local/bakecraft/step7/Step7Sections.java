@@ -2554,18 +2554,16 @@ public final class Step7Sections {
                     public void registerTypes(
                             com.mojang.datafixers.schemas
                                     .Schema parent,
-                            java.util.Map<
-                                com.mojang.datafixers.DSL
-                                        .TypeReference,
+                            java.util.Map<String,
                                 java.util.function.Supplier<
                                     com.mojang.datafixers.types
-                                            .Type<?>>> types,
-                            java.util.Map<
-                                com.mojang.datafixers.DSL
-                                        .TypeReference,
+                                            .templates.TypeTemplate>>
+                                    types,
+                            java.util.Map<String,
                                 java.util.function.Supplier<
                                     com.mojang.datafixers.types
-                                            .Type<?>>> entityTypes) {}
+                                            .templates.TypeTemplate>>
+                                    entityTypes) {}
                 };
             }
         };
