@@ -566,16 +566,43 @@ public final class Step7Sections {
         minecraft.font.drawShadow(pose, s, cx - w / 2f,
                 cy - 4f, 0xFFFFFF);
     }
+    private static long overlayDraws;
+    private static String overlayDiag = "none";
     private static void drawTouchOverlay() {
         if (!touchControlsActive()) return;
         try {
+            // Round 79: Brandon round78: keyboard/commands
+            // work (invisible CMD hit-test fires), overlay
+            // NOT there, gray box top-right. Cause: overlay
+            // drew AFTER blitToScreen, to the default FBO.
+            // FF-shim draws to default get the portrait-
+            // fallback display-rotation matrix premultiplied
+            // (GL11.rotatedDefault), so controls rotated/
+            // clipped offscreen; HUD survives because it
+            // draws into the main target and blits. Fix:
+            // caller now draws overlay INSIDE main target
+            // before unbind/blit, same proven path as HUD/
+            // chat screen. Explicit direct-GL state reset
+            // bypassing GlStateManager cache (round 22
+            // lesson: cached disables no-op while real GL
+            // depth/scissor/blend differs), full viewport.
+            GL11.glViewport(0, 0,
+                    minecraft.getWindow().getWidth(),
+                    minecraft.getWindow().getHeight());
+            GL11.glDisable(GL11.GL_DEPTH_TEST);
+            GL11.glDisable(GL11.GL_CULL_FACE);
+            GL11.glDisable(GL11.GL_SCISSOR_TEST);
+            GL11.glColorMask(true, true, true, true);
+            GL11.glEnable(GL11.GL_BLEND);
+            GL11.glBlendFunc(GL11.GL_SRC_ALPHA,
+                    GL11.GL_ONE_MINUS_SRC_ALPHA);
             applyGuiOrtho();
             int guiW = minecraft.getWindow()
                     .getGuiScaledWidth();
             int guiH = minecraft.getWindow()
                     .getGuiScaledHeight();
             PoseStack pose = new PoseStack();
-            int bg = 0x55000000, active = 0x88FFFFFF;
+            int bg = 0x99000000, active = 0xCCFFFFFF;
             // top buttons: CMD CHAT INV pause
             String[] top = {"CMD", "CHAT", "INV", "II"};
             int[] tx = {guiW - 190, guiW - 140,
@@ -608,6 +635,18 @@ public final class Step7Sections {
             touchLabel(pose, "USE", guiW - 126,
                     guiH - 112);
             RenderSystem.disableBlend();
+            overlayDraws++;
+            if (overlayDraws == 1 || overlayDraws % 300 == 0) {
+                overlayDiag = "gui=" + guiW + "x" + guiH
+                        + " win=" + minecraft.getWindow()
+                                .getWidth() + "x"
+                        + minecraft.getWindow().getHeight()
+                        + " rot=" + GL11.displayRotation()
+                        + " glErr=0x" + Integer.toHexString(
+                                GL11.glGetError());
+                plog("round79 overlay draws=" + overlayDraws
+                        + " " + overlayDiag + "\n");
+            }
         } catch (Throwable t) {
             inWorldFail("round77 overlay", t);
         }
@@ -970,6 +1009,11 @@ public final class Step7Sections {
             minecraft.gameRenderer.render(partial,
                     System.nanoTime(), true);
             int errRender = GL11.glGetError();
+            // Round 79: touch overlay inside main target,
+            // before blit (see drawTouchOverlay). After
+            // blit it drew to default FBO and the FF
+            // display-rotation matrix clipped it.
+            drawTouchOverlay();
             if (main != null) {
                 main.unbindWrite();
                 main.blitToScreen(
@@ -1251,7 +1295,7 @@ public final class Step7Sections {
             } catch (Throwable t) {
                 sections = "err:" + t;
             }
-            plog("round77 inworld kicked=" + round76Kicked
+            plog("round79 inworld kicked=" + round76Kicked
                     + " lastKick=" + round76LastKick
                     + " frames=" + inWorldFrames
                     + " ticks=" + inWorldTicks + " fps~" + fps
@@ -1280,6 +1324,8 @@ public final class Step7Sections {
                             .getEntityCount()
                     + " touchEv=" + touchEvents
                     + " touchLast=" + touchLastAction
+                    + " overlayDraws=" + overlayDraws
+                    + " overlay=" + overlayDiag
                     + " joy=" + String.format("%.2f,%.2f",
                             joyX, joyY)
                     + " screen=" + screenName()
@@ -4191,7 +4237,8 @@ public final class Step7Sections {
             // + screen; our gui-ortho above is overwritten by
             // its own projection setup, same as vanilla.
             renderInWorld(inWorldPartial);
-            drawTouchOverlay();
+            // Round 79: overlay drawn inside renderInWorld
+            // (main target, pre-blit), not here post-blit.
         } else {
             stage("screen-render-" + screenName());
             if (minecraft.screen != null)
