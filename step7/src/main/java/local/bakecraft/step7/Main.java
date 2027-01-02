@@ -39,6 +39,12 @@ import org.robovm.objc.block.VoidBlock1;
 import org.robovm.apple.uikit.UIFont;
 import org.robovm.apple.uikit.UILabel;
 import org.robovm.apple.uikit.UITextView;
+import org.robovm.apple.uikit.UITextField;
+import org.robovm.apple.uikit.UITextFieldDelegateAdapter;
+import org.robovm.apple.uikit.UITextAutocapitalizationType;
+import org.robovm.apple.uikit.UITextAutocorrectionType;
+import org.robovm.apple.uikit.UIKeyboardType;
+import org.robovm.apple.foundation.NSRange;
 import org.robovm.apple.uikit.UIButton;
 import org.robovm.apple.uikit.UIControl;
 import org.robovm.apple.uikit.UIControlState;
@@ -91,6 +97,8 @@ public class Main extends UIApplicationDelegateAdapter {
     private GLKViewDelegateAdapter glDelegate;
     private UILabel overlay;
     private UIButton copyButton;
+    private UITextField kbField;
+    private boolean kbShown;
     private UITextView resultsView;
     private final StringBuilder results = new StringBuilder();
     private volatile int resultsVersion;
@@ -138,43 +146,35 @@ public class Main extends UIApplicationDelegateAdapter {
         }
         @Override
         public void touchesBegan(NSSet<UITouch> touches, UIEvent event) {
-            UITouch t = touches.isEmpty() ? null : touches.iterator().next();
-            if (t != null && owner != null) {
+            if (owner == null) return;
+            for (UITouch t : touches) {
                 CGPoint p = t.getLocationInView(this);
-                owner.dragging = true;
-                owner.lastTouchX = p.getX();
-                owner.lastTouchY = p.getY();
-                owner.onTouch(p.getX(), p.getY(), GLFW.GLFW_PRESS);
+                owner.touchBegan(p.getX(), p.getY());
             }
         }
         @Override
         public void touchesMoved(NSSet<UITouch> touches, UIEvent event) {
-            UITouch t = touches.isEmpty() ? null : touches.iterator().next();
-            if (t != null && owner != null && owner.dragging) {
+            if (owner == null) return;
+            for (UITouch t : touches) {
                 CGPoint p = t.getLocationInView(this);
-                owner.yaw += (float) ((p.getX() - owner.lastTouchX) * 0.45);
-                owner.pitch += (float) ((p.getY() - owner.lastTouchY) * 0.35);
-                if (owner.pitch > 80f) owner.pitch = 80f;
-                if (owner.pitch < 5f) owner.pitch = 5f;
-                owner.lastTouchX = p.getX();
-                owner.lastTouchY = p.getY();
-                owner.onTouch(p.getX(), p.getY(), -1);
+                owner.touchMoved(p.getX(), p.getY());
             }
         }
         @Override
         public void touchesEnded(NSSet<UITouch> touches, UIEvent event) {
-            if (owner != null) {
-                owner.dragging = false;
-                UITouch t = touches.isEmpty() ? null : touches.iterator().next();
-                if (t != null) {
-                    CGPoint p = t.getLocationInView(this);
-                    owner.onTouch(p.getX(), p.getY(), GLFW.GLFW_RELEASE);
-                }
+            if (owner == null) return;
+            for (UITouch t : touches) {
+                CGPoint p = t.getLocationInView(this);
+                owner.touchEnded(p.getX(), p.getY(), false);
             }
         }
         @Override
         public void touchesCancelled(NSSet<UITouch> touches, UIEvent event) {
-            if (owner != null) owner.dragging = false;
+            if (owner == null) return;
+            for (UITouch t : touches) {
+                CGPoint p = t.getLocationInView(this);
+                owner.touchEnded(p.getX(), p.getY(), true);
+            }
         }
     }
 
@@ -322,6 +322,112 @@ public class Main extends UIApplicationDelegateAdapter {
         return 90;
     }
 
+    // Round 77 multitouch: match moved/ended to nearest
+    // active touch (UITouch peer identity not trusted).
+    private static final class ActiveTouch {
+        int id; double x, y; boolean routed, legacy;
+    }
+    private final java.util.List<ActiveTouch> activeTouches =
+            new java.util.ArrayList<ActiveTouch>();
+    private int nextTouchId = 1;
+    private double[] mapVirtual(double pointX, double pointY) {
+        CGRect b = glView.getBounds();
+        double bw = b.getWidth() > 0 ? b.getWidth() : pointX;
+        double bh = b.getHeight() > 0 ? b.getHeight() : pointY;
+        double dw = virtualW > 0 ? virtualW
+                : bw * UIScreen.getMainScreen().getScale();
+        double dh = virtualH > 0 ? virtualH
+                : bh * UIScreen.getMainScreen().getScale();
+        if (displayRotation == 90)
+            return new double[]{(1.0 - pointY / bh) * dw,
+                    (pointX / bw) * dh};
+        if (displayRotation == -90)
+            return new double[]{(pointY / bh) * dw,
+                    (1.0 - pointX / bw) * dh};
+        return new double[]{pointX / bw * dw,
+                pointY / bh * dh};
+    }
+    void touchBegan(double px, double py) {
+        ActiveTouch at = new ActiveTouch();
+        at.id = nextTouchId++; at.x = px; at.y = py;
+        double[] v = mapVirtual(px, py);
+        if (titleDone && Step7Sections.touchControlsActive()) {
+            at.routed = true;
+            Step7Sections.queueTouch(at.id, 0, v[0], v[1]);
+        } else {
+            boolean legacyBusy = false;
+            for (ActiveTouch o : activeTouches)
+                if (o.legacy) legacyBusy = true;
+            if (!legacyBusy) {
+                at.legacy = true;
+                dragging = true;
+                lastTouchX = px; lastTouchY = py;
+                onTouch(px, py, GLFW.GLFW_PRESS);
+            }
+        }
+        activeTouches.add(at);
+    }
+    private ActiveTouch nearestTouch(double px, double py) {
+        ActiveTouch best = null; double bd = 1e18;
+        for (ActiveTouch o : activeTouches) {
+            double d = (o.x - px) * (o.x - px)
+                    + (o.y - py) * (o.y - py);
+            if (d < bd) { bd = d; best = o; }
+        }
+        return best;
+    }
+    void touchMoved(double px, double py) {
+        ActiveTouch at = nearestTouch(px, py);
+        if (at == null) return;
+        at.x = px; at.y = py;
+        if (at.routed) {
+            double[] v = mapVirtual(px, py);
+            Step7Sections.queueTouch(at.id, 1, v[0], v[1]);
+        } else if (at.legacy) {
+            yaw += (float) ((px - lastTouchX) * 0.45);
+            pitch += (float) ((py - lastTouchY) * 0.35);
+            if (pitch > 80f) pitch = 80f;
+            if (pitch < 5f) pitch = 5f;
+            lastTouchX = px; lastTouchY = py;
+            onTouch(px, py, -1);
+        }
+    }
+    void touchEnded(double px, double py, boolean cancelled) {
+        ActiveTouch at = nearestTouch(px, py);
+        if (at == null) return;
+        activeTouches.remove(at);
+        if (at.routed) {
+            double[] v = mapVirtual(px, py);
+            Step7Sections.queueTouch(at.id, 2, v[0], v[1]);
+        } else if (at.legacy) {
+            dragging = false;
+            onTouch(px, py, GLFW.GLFW_RELEASE);
+        }
+    }
+    // Round 77 iOS keyboard: invisible UITextField is first
+    // responder while a vanilla EditBox can consume input;
+    // chars/backspace/return inject as GLFW char/key events,
+    // vanilla EditBox stays source of truth (field stays empty).
+    void pollKeyboard() {
+        if (kbField == null) return;
+        boolean want = titleDone
+                && Step7Sections.keyboardWanted();
+        if (want && !kbShown) {
+            kbShown = true;
+            kbField.setText("");
+            window.addSubview(kbField);
+            kbField.becomeFirstResponder();
+            synchronized (results) {
+                results.append("round77 ios keyboard show screen=")
+                       .append(Step7Sections.screenName())
+                       .append("\n");
+            }
+            resultsVersion++;
+        } else if (!want && kbShown) {
+            kbShown = false;
+            kbField.resignFirstResponder();
+        }
+    }
     private boolean earlyTapLogged;
     void onTouch(double pointX, double pointY, int action) {
         // Round 11: no screen clicks until async init settles.
@@ -548,6 +654,7 @@ public class Main extends UIApplicationDelegateAdapter {
         }
         // Minecraft-shaped frame: poll, clear, draw, swap
         GLFW.glfwPollEvents();
+        pollKeyboard();
         stage = "clear";
         GL11.glViewportPhysical(0, 0, w, h);
         GL11.glClearColor(0f, 0f, 0f, 1f); // launch straight into game: black until title
@@ -683,7 +790,51 @@ public class Main extends UIApplicationDelegateAdapter {
         copyButton.setHidden(false);
         copyButton.setAlpha(1.0);
         if (copyButton.getSuperview() != window)
-            window.addSubview(copyButton);
+            kbField = new UITextField(new CGRect(
+                new CGPoint(0, -40), new CGSize(10, 10)));
+        kbField.setAlpha(0.01);
+        kbField.setAutocorrectionType(
+                UITextAutocorrectionType.No);
+        kbField.setAutocapitalizationType(
+                UITextAutocapitalizationType.None);
+        kbField.setKeyboardType(UIKeyboardType.ASCIICapable);
+        kbField.setDelegate(new UITextFieldDelegateAdapter() {
+            @Override
+            public boolean shouldChangeCharacters(
+                    UITextField field, NSRange range,
+                    String replacement) {
+                if (replacement == null
+                        || replacement.length() == 0) {
+                    GLFW.injectKey(GLFW.GLFW_KEY_BACKSPACE,
+                            GLFW.GLFW_PRESS);
+                    GLFW.injectKey(GLFW.GLFW_KEY_BACKSPACE,
+                            GLFW.GLFW_RELEASE);
+                } else {
+                    for (int i = 0; i < replacement.length();) {
+                        int cp = replacement.codePointAt(i);
+                        if (cp == '\n') {
+                            GLFW.injectKey(GLFW.GLFW_KEY_ENTER,
+                                    GLFW.GLFW_PRESS);
+                            GLFW.injectKey(GLFW.GLFW_KEY_ENTER,
+                                    GLFW.GLFW_RELEASE);
+                        } else {
+                            GLFW.injectChar(cp);
+                        }
+                        i += Character.charCount(cp);
+                    }
+                }
+                return false;
+            }
+            @Override
+            public boolean shouldReturn(UITextField field) {
+                GLFW.injectKey(GLFW.GLFW_KEY_ENTER,
+                        GLFW.GLFW_PRESS);
+                GLFW.injectKey(GLFW.GLFW_KEY_ENTER,
+                        GLFW.GLFW_RELEASE);
+                return false;
+            }
+        });
+        window.addSubview(copyButton);
         window.bringSubviewToFront(copyButton);
     }
 
@@ -813,7 +964,7 @@ public class Main extends UIApplicationDelegateAdapter {
         glView.owner = this;
         glView.setDrawableDepthFormat(GLKViewDrawableDepthFormat._24);
         glView.setContentScaleFactor(UIScreen.getMainScreen().getScale());
-        glView.setMultipleTouchEnabled(false);
+        glView.setMultipleTouchEnabled(true);
         // GLKViewController update delegate drives display() per frame.
         glView.setEnablesSetNeedsDisplay(false);
         glDelegate = new GLKViewDelegateAdapter() {

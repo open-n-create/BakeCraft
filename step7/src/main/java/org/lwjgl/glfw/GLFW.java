@@ -110,9 +110,18 @@ public final class GLFW {
         }
     }
     public static void injectKey(int key, int action) {
+        injectKey(key, action, 0);
+    }
+    public static void injectKey(int key, int action, int mods) {
         if (key >= 0 && key < keys.length) keys[key] = action != GLFW_RELEASE;
         synchronized (injectQueue) {
-            injectQueue.add(new double[]{2, key, action, 0, 0});
+            injectQueue.add(new double[]{2, key, action, mods, 0});
+        }
+    }
+    /** Round 77: iOS keyboard chars -> vanilla charTyped. */
+    public static void injectChar(int codepoint) {
+        synchronized (injectQueue) {
+            injectQueue.add(new double[]{3, codepoint, 0, 0, 0});
         }
     }
     /** Dispatch queued input on the render thread. Per-event guard:
@@ -133,7 +142,11 @@ public final class GLFW {
                         mouseButtonCb.invoke(1L, (int) e[3], (int) e[4], 0);
                 } else if (e[0] == 2) {
                     if (keyCb != null)
-                        keyCb.invoke(1L, (int) e[1], 0, (int) e[2], 0);
+                        keyCb.invoke(1L, (int) e[1], 0, (int) e[2],
+                                (int) e[3]);
+                } else if (e[0] == 3) {
+                    if (charModsCb != null)
+                        charModsCb.invoke(1L, (int) e[1], 0);
                 }
             } catch (Throwable t) {
                 if (injectFailure == null) injectFailure = t;

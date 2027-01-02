@@ -313,6 +313,305 @@ public final class Step7Sections {
         return minecraft != null && minecraft.level != null
                 && minecraft.player != null;
     }
+    // Round 77: Bedrock-simple phone touch controls.
+    // UIKit callbacks only QUEUE events (round 11 lesson);
+    // drainTouchControls() runs on render thread before tick.
+    // Movement/jump/sneak = vanilla KeyMappings (KeyboardInput
+    // reads them); break/use = keyAttack/keyUse down+clickCount
+    // (Minecraft.handleKeybinds start/continue attack/use);
+    // camera = direct player rot; inventory/pause/chat =
+    // vanilla screens. Overlay drawn after HUD, translucent.
+    private static final java.util.ArrayDeque<double[]>
+            touchQueue = new java.util.ArrayDeque<double[]>();
+    private static final java.util.Map<Integer, Integer>
+            touchRoles = new java.util.HashMap<Integer, Integer>();
+    private static final java.util.Map<Integer, double[]>
+            touchLast = new java.util.HashMap<Integer, double[]>();
+    private static float joyX, joyY;
+    private static long touchEvents;
+    private static String touchLastAction = "none";
+    private static boolean touchLogged;
+    // roles: 0 camera 1 joystick 2 jump 3 sneak 4 break 5 use 6 tap
+    public static boolean touchControlsActive() {
+        return inWorld() && minecraft.screen == null;
+    }
+    public static void queueTouch(int id, int action,
+            double vx, double vy) {
+        synchronized (touchQueue) {
+            touchQueue.add(new double[]{id, action, vx, vy});
+        }
+    }
+    public static boolean keyboardWanted() {
+        if (minecraft == null || minecraft.screen == null)
+            return false;
+        try {
+            for (Object child : minecraft.screen.children()) {
+                if (child instanceof net.minecraft.client.gui
+                        .components.EditBox
+                        && ((net.minecraft.client.gui.components
+                        .EditBox) child).canConsumeInput())
+                    return true;
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+    private static boolean roleHeld(int role) {
+        return touchRoles.containsValue(role);
+    }
+    private static void clickKey(
+            net.minecraft.client.KeyMapping km) {
+        try {
+            km.setDown(true);
+            java.lang.reflect.Field f = km.getClass()
+                    .getDeclaredField("clickCount");
+            f.setAccessible(true);
+            f.setInt(km, f.getInt(km) + 1);
+        } catch (Throwable t) {
+            inWorldFail("round77 clickKey", t);
+        }
+    }
+    private static void applyTouchKeys() {
+        if (minecraft == null) return;
+        net.minecraft.client.Options o = minecraft.options;
+        boolean joy = roleHeld(1);
+        o.keyUp.setDown(joy && joyY < -0.35f);
+        o.keyDown.setDown(joy && joyY > 0.35f);
+        o.keyLeft.setDown(joy && joyX < -0.35f);
+        o.keyRight.setDown(joy && joyX > 0.35f);
+        o.keySprint.setDown(joy && joyY < -0.85f
+                && Math.sqrt(joyX * joyX + joyY * joyY) > 0.92);
+        o.keyJump.setDown(roleHeld(2));
+        o.keyShift.setDown(roleHeld(3));
+        if (!roleHeld(4)) o.keyAttack.setDown(false);
+        if (!roleHeld(5)) o.keyUse.setDown(false);
+    }
+    private static void releaseTouchKeys() {
+        touchRoles.clear();
+        touchLast.clear();
+        joyX = 0; joyY = 0;
+        if (minecraft == null) return;
+        net.minecraft.client.Options o = minecraft.options;
+        o.keyUp.setDown(false); o.keyDown.setDown(false);
+        o.keyLeft.setDown(false); o.keyRight.setDown(false);
+        o.keySprint.setDown(false); o.keyJump.setDown(false);
+        o.keyShift.setDown(false); o.keyAttack.setDown(false);
+        o.keyUse.setDown(false);
+    }
+    private static boolean inRect(double x, double y,
+            double x1, double y1, double x2, double y2) {
+        return x >= x1 && x <= x2 && y >= y1 && y <= y2;
+    }
+    private static boolean inCircle(double x, double y,
+            double cx, double cy, double r) {
+        double dx = x - cx, dy = y - cy;
+        return dx * dx + dy * dy <= r * r;
+    }
+    private static void drainTouchControls() {
+        while (true) {
+            double[] e;
+            synchronized (touchQueue) { e = touchQueue.poll(); }
+            if (e == null) break;
+            touchEvents++;
+            if (!touchLogged) {
+                touchLogged = true;
+                plog("round77 touch controls active\n");
+            }
+            try {
+                int id = (int) e[0], action = (int) e[1];
+                double scale = minecraft.getWindow()
+                        .getGuiScale();
+                if (scale <= 0) scale = 1;
+                double gx = e[2] / scale, gy = e[3] / scale;
+                int guiW = minecraft.getWindow()
+                        .getGuiScaledWidth();
+                int guiH = minecraft.getWindow()
+                        .getGuiScaledHeight();
+                if (action == 0) { // down
+                    int role = 0;
+                    if (!touchControlsActive()) {
+                        role = 6;
+                    } else if (inRect(gx, gy, guiW - 40, 6,
+                            guiW - 6, 32)) {
+                        role = 6; touchLastAction = "pause";
+                        releaseTouchKeys();
+                        minecraft.setScreen(
+                            new net.minecraft.client.gui
+                            .screens.PauseScreen(true));
+                    } else if (inRect(gx, gy, guiW - 86, 6,
+                            guiW - 44, 32)) {
+                        role = 6; touchLastAction = "inventory";
+                        releaseTouchKeys();
+                        minecraft.setScreen(
+                            new net.minecraft.client.gui
+                            .screens.inventory.InventoryScreen(
+                            minecraft.player));
+                    } else if (inRect(gx, gy, guiW - 140, 6,
+                            guiW - 90, 32)) {
+                        role = 6; touchLastAction = "chat";
+                        releaseTouchKeys();
+                        minecraft.setScreen(
+                            new net.minecraft.client.gui
+                            .screens.ChatScreen(""));
+                    } else if (inRect(gx, gy, guiW - 190, 6,
+                            guiW - 144, 32)) {
+                        role = 6; touchLastAction = "command";
+                        releaseTouchKeys();
+                        minecraft.setScreen(
+                            new net.minecraft.client.gui
+                            .screens.ChatScreen("/"));
+                    } else if (gy >= guiH - 24
+                            && gx >= guiW / 2 - 91
+                            && gx < guiW / 2 + 91) {
+                        role = 6;
+                        int slot = (int) ((gx
+                                - (guiW / 2 - 91)) / 20.2);
+                        if (slot < 0) slot = 0;
+                        if (slot > 8) slot = 8;
+                        minecraft.player.inventory.selected
+                                = slot;
+                        touchLastAction = "hotbar" + slot;
+                    } else if (inCircle(gx, gy, guiW - 52,
+                            guiH - 62, 27)) {
+                        role = 2; touchLastAction = "jump";
+                    } else if (inCircle(gx, gy, guiW - 116,
+                            guiH - 44, 23)) {
+                        role = 3; touchLastAction = "sneak";
+                    } else if (inCircle(gx, gy, guiW - 58,
+                            guiH - 128, 27)) {
+                        role = 4; touchLastAction = "break";
+                        clickKey(minecraft.options.keyAttack);
+                    } else if (inCircle(gx, gy, guiW - 126,
+                            guiH - 112, 25)) {
+                        role = 5; touchLastAction = "use";
+                        clickKey(minecraft.options.keyUse);
+                    } else if (gx < guiW * 0.38
+                            && gy > guiH * 0.34) {
+                        role = 1; touchLastAction = "joystick";
+                        joyX = (float) ((gx - 64) / 42.0);
+                        joyY = (float) ((gy
+                                - (guiH - 64)) / 42.0);
+                        float m = (float) Math.sqrt(
+                                joyX * joyX + joyY * joyY);
+                        if (m > 1f) { joyX /= m; joyY /= m; }
+                    } else {
+                        role = 0; touchLastAction = "camera";
+                    }
+                    touchRoles.put(id, role);
+                    touchLast.put(id, new double[]{gx, gy});
+                } else if (action == 1) { // move
+                    Integer role = touchRoles.get(id);
+                    double[] last = touchLast.get(id);
+                    if (role != null && last != null) {
+                        if (role == 0
+                                && minecraft.player != null) {
+                            minecraft.player.yRot +=
+                                    (float) ((gx - last[0])
+                                            * 0.55);
+                            minecraft.player.xRot +=
+                                    (float) ((gy - last[1])
+                                            * 0.45);
+                            if (minecraft.player.xRot > 90f)
+                                minecraft.player.xRot = 90f;
+                            if (minecraft.player.xRot < -90f)
+                                minecraft.player.xRot = -90f;
+                        } else if (role == 1) {
+                            joyX = (float) ((gx - 64) / 42.0);
+                            joyY = (float) ((gy
+                                    - (guiH - 64)) / 42.0);
+                            float m = (float) Math.sqrt(
+                                    joyX * joyX + joyY * joyY);
+                            if (m > 1f) {
+                                joyX /= m; joyY /= m;
+                            }
+                        }
+                        touchLast.put(id,
+                                new double[]{gx, gy});
+                    }
+                } else { // up / cancel
+                    Integer role = touchRoles.remove(id);
+                    touchLast.remove(id);
+                    if (role != null && role == 1
+                            && !roleHeld(1)) {
+                        joyX = 0; joyY = 0;
+                    }
+                }
+                applyTouchKeys();
+            } catch (Throwable t) {
+                inWorldFail("round77 touch", t);
+            }
+        }
+        if (minecraft != null && minecraft.screen != null
+                && !touchRoles.isEmpty()
+                && !roleHeld(6)) {
+            // Screen opened: no stuck movement keys.
+            boolean onlyTap = true;
+            for (Integer r : touchRoles.values())
+                if (r != 6) onlyTap = false;
+            if (!onlyTap) releaseTouchKeys();
+        }
+    }
+    private static void touchCircle(PoseStack pose,
+            int cx, int cy, int r, int color) {
+        for (int y = -r; y <= r; y += 4) {
+            int w = (int) Math.sqrt(Math.max(0,
+                    r * r - y * y));
+            net.minecraft.client.gui.GuiComponent.fill(
+                    pose, cx - w, cy + y, cx + w,
+                    cy + y + 4, color);
+        }
+    }
+    private static void touchLabel(PoseStack pose,
+            String s, int cx, int cy) {
+        int w = minecraft.font.width(s);
+        minecraft.font.drawShadow(pose, s, cx - w / 2f,
+                cy - 4f, 0xFFFFFF);
+    }
+    private static void drawTouchOverlay() {
+        if (!touchControlsActive()) return;
+        try {
+            applyGuiOrtho();
+            int guiW = minecraft.getWindow()
+                    .getGuiScaledWidth();
+            int guiH = minecraft.getWindow()
+                    .getGuiScaledHeight();
+            PoseStack pose = new PoseStack();
+            int bg = 0x55000000, active = 0x88FFFFFF;
+            // top buttons: CMD CHAT INV pause
+            String[] top = {"CMD", "CHAT", "INV", "II"};
+            int[] tx = {guiW - 190, guiW - 140,
+                    guiW - 86, guiW - 40};
+            int[] tw = {46, 50, 42, 34};
+            for (int i = 0; i < 4; i++) {
+                net.minecraft.client.gui.GuiComponent.fill(
+                        pose, tx[i], 6, tx[i] + tw[i], 32, bg);
+                touchLabel(pose, top[i],
+                        tx[i] + tw[i] / 2, 19);
+            }
+            // joystick
+            touchCircle(pose, 64, guiH - 64, 42, bg);
+            touchCircle(pose, 64 + (int) (joyX * 26),
+                    guiH - 64 + (int) (joyY * 26), 18,
+                    roleHeld(1) ? active : 0x77FFFFFF);
+            // right buttons
+            touchCircle(pose, guiW - 52, guiH - 62, 25,
+                    roleHeld(2) ? active : bg);
+            touchLabel(pose, "JUMP", guiW - 52, guiH - 62);
+            touchCircle(pose, guiW - 116, guiH - 44, 21,
+                    roleHeld(3) ? active : bg);
+            touchLabel(pose, "SNEAK", guiW - 116, guiH - 44);
+            touchCircle(pose, guiW - 58, guiH - 128, 25,
+                    roleHeld(4) ? active : bg);
+            touchLabel(pose, "BREAK", guiW - 58,
+                    guiH - 128);
+            touchCircle(pose, guiW - 126, guiH - 112, 23,
+                    roleHeld(5) ? active : bg);
+            touchLabel(pose, "USE", guiW - 126,
+                    guiH - 112);
+            RenderSystem.disableBlend();
+        } catch (Throwable t) {
+            inWorldFail("round77 overlay", t);
+        }
+    }
     private static void inWorldFail(String where, Throwable t) {
         long now = System.currentTimeMillis();
         if (now - lastInWorldFailLogMs >= 5000L) {
@@ -952,7 +1251,7 @@ public final class Step7Sections {
             } catch (Throwable t) {
                 sections = "err:" + t;
             }
-            plog("round76 inworld kicked=" + round76Kicked
+            plog("round77 inworld kicked=" + round76Kicked
                     + " lastKick=" + round76LastKick
                     + " frames=" + inWorldFrames
                     + " ticks=" + inWorldTicks + " fps~" + fps
@@ -977,6 +1276,12 @@ public final class Step7Sections {
                     + minecraft.player.abilities.mayfly
                     + "/flying="
                     + minecraft.player.abilities.flying
+                    + " entities=" + minecraft.level
+                            .getEntityCount()
+                    + " touchEv=" + touchEvents
+                    + " touchLast=" + touchLastAction
+                    + " joy=" + String.format("%.2f,%.2f",
+                            joyX, joyY)
                     + " screen=" + screenName()
                     + " memUsedMB=" + memUsedMb()
                     + " glErr=0x" + Integer.toHexString(
@@ -3821,6 +4126,7 @@ public final class Step7Sections {
         // Round 66: in-world, minecraft.tick() ticks screen,
         // gui, gameMode, levelRenderer, level entities and
         // pendingConnection itself; don't double-tick screen.
+        drainTouchControls();
         boolean inWorldNow = inWorld();
         float inWorldPartial = 1.0f;
         if (inWorldNow) {
@@ -3885,6 +4191,7 @@ public final class Step7Sections {
             // + screen; our gui-ortho above is overwritten by
             // its own projection setup, same as vanilla.
             renderInWorld(inWorldPartial);
+            drawTouchOverlay();
         } else {
             stage("screen-render-" + screenName());
             if (minecraft.screen != null)
