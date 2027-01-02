@@ -789,7 +789,12 @@ public class Main extends UIApplicationDelegateAdapter {
                 new CGSize(bw2, bh2)));
         copyButton.setHidden(false);
         copyButton.setAlpha(1.0);
-        if (copyButton.getSuperview() != window)
+        // Round 78: round 77 launch crash. copyButton is added
+        // to window in didFinishLaunching BEFORE layoutOverlay,
+        // so superview==window, kbField was never created, and
+        // kbField.setAlpha NPE'd on launch. Create/configure
+        // the keyboard field exactly once, guarded on itself.
+        if (kbField == null) {
             kbField = new UITextField(new CGRect(
                 new CGPoint(0, -40), new CGSize(10, 10)));
         kbField.setAlpha(0.01);
@@ -834,7 +839,13 @@ public class Main extends UIApplicationDelegateAdapter {
                 return false;
             }
         });
-        window.addSubview(copyButton);
+            synchronized (results) {
+                results.append("round78 launch kbField created\n");
+            }
+            resultsVersion++;
+        }
+        if (copyButton.getSuperview() != window)
+            window.addSubview(copyButton);
         window.bringSubviewToFront(copyButton);
     }
 
