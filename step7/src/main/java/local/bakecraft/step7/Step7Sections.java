@@ -261,7 +261,7 @@ public final class Step7Sections {
                 + "/mip" + minecraft.options.mipmapLevels
                 + "/fov" + (int) minecraft.options.fov
                 + "/" + minecraft.options.graphicsMode
-                + " screen=" + screenName();
+                    + " screen=" + screenName();
             long now = System.currentTimeMillis();
             if (!state.equals(lastJoinState)
                     || now - lastJoinLogMs >= 5000L) {
@@ -433,8 +433,35 @@ public final class Step7Sections {
                             net.minecraft.world.level.levelgen
                                     .Heightmap.Types
                                     .MOTION_BLOCKING, sx, sz);
-                    if (surf > 8 && minecraft.player.getY()
-                            < surf - 8) {
+                    // Round 73: heightmap reads surf=4 on XR
+                    // (spawn y=4 every world, lift never
+                    // fired). Bypass it: scan the actual
+                    // block column top-down for first non-air.
+                    int scanSurf = -1;
+                    String scanBlock = "?";
+                    if (minecraft.level.hasChunk(sx >> 4,
+                            sz >> 4)) {
+                        net.minecraft.core.BlockPos.MutableBlockPos
+                                mp = new net.minecraft.core
+                                .BlockPos.MutableBlockPos();
+                        for (int y = 255; y > 0; y--) {
+                            mp.set(sx, y, sz);
+                            net.minecraft.world.level.block
+                                    .state.BlockState bs =
+                                    minecraft.level
+                                            .getBlockState(mp);
+                            if (!bs.isAir()) {
+                                scanSurf = y;
+                                scanBlock = "" + net.minecraft
+                                        .core.Registry.BLOCK
+                                        .getKey(bs.getBlock());
+                                break;
+                            }
+                        }
+                    }
+                    if (scanSurf > 8 && minecraft.player.getY()
+                            < scanSurf - 8) {
+                        surf = scanSurf;
                         round72Lifted = true;
                         double ox = minecraft.player.getX();
                         double oy = minecraft.player.getY();
@@ -462,14 +489,16 @@ public final class Step7Sections {
                                             surf / 16 + cy,
                                             sz / 16 + cz);
                         minecraft.levelRenderer.needsUpdate();
-                        plog("round72 lift from=" + (int) ox
+                        plog("round73 lift from=" + (int) ox
                                 + "," + (int) oy + ","
-                                + (int) oz + " surf=" + surf
+                                + (int) oz + " scanSurf=" + surf
+                                + " block=" + scanBlock
                                 + " toY=" + (surf + 1)
                                 + " xRot="
                                 + (int) minecraft.player.xRot
                                 + "\n");
-                    } else if (inWorldFrames > 300) {
+                    } else if (scanSurf > 8
+                            && inWorldFrames > 300) {
                         round72Lifted = true; // on surface
                     }
                 }
@@ -624,9 +653,15 @@ public final class Step7Sections {
                     minOz = Math.min(minOz, o.getZ());
                     maxOz = Math.max(maxOz, o.getZ());
                     double dx = o.getX() + 8 - px;
-                    double dy = o.getY() + 8 - py;
                     double dz = o.getZ() + 8 - pz;
-                    if (dx * dx + dy * dy + dz * dz < 4096.0) {
+                    // Round 73: 3D radius from y=4 never
+                    // enqueued the surface Y=64 section;
+                    // solid underground sections compile
+                    // empty (no exposed faces), so layered
+                    // was Y=0 only. Horizontal radius, all
+                    // Y up to 96, so surface compiles.
+                    if (dx * dx + dz * dz < 4096.0
+                            && o.getY() <= 96) {
                         near++;
                         nearSecs.add(rc);
                         try {
@@ -754,7 +789,7 @@ public final class Step7Sections {
             } catch (Throwable t) {
                 sections = "err:" + t;
             }
-            plog("round72 inworld frames=" + inWorldFrames
+            plog("round73 inworld frames=" + inWorldFrames
                     + " ticks=" + inWorldTicks + " fps~" + fps
                     + " pos=" + (int) minecraft.player.getX()
                     + "," + (int) minecraft.player.getY()
@@ -768,6 +803,7 @@ public final class Step7Sections {
                     + " draws=" + GL11.drawCallCount()
                     + " eye=" + eye
                     + " " + sections
+                    + " projNaN=" + GL11.projNaNCount()
                     + " screen=" + screenName()
                     + " memUsedMB=" + memUsedMb()
                     + " glErr=0x" + Integer.toHexString(
@@ -930,7 +966,7 @@ public final class Step7Sections {
                         lastBeatLogMs = now;
                         watchdogAppend("watchdog beat at " + now
                                 + " stage=" + renderStage
-                                + " screen=" + screenName()
+                    + " screen=" + screenName()
                                 + " heavy=" + heavyRestoreState
                                 + " running=" + worldLoadRunning
                                 + " threadStarted="
@@ -971,7 +1007,7 @@ public final class Step7Sections {
                 if (progress != null) progress.line(
                         "world-load slow client-task label="
                         + label + " ms=" + dt
-                        + " screen=" + screenName() + "\n");
+                    + " screen=" + screenName() + "\n");
             }
         }
         if (n > 0) stage(label + "-tasks-" + n);
@@ -1645,7 +1681,7 @@ public final class Step7Sections {
                 "FAIL init watchdog " + why
                 + " prepareDone=" + prepareDone
                 + " - fallback title tappable=" + fallbackReady
-                + " screen=" + screenName() + "\n");
+                    + " screen=" + screenName() + "\n");
     }
 
     /** Called every frame (Main) / loop (DesktopMain). Never joins. */
@@ -2852,7 +2888,7 @@ public final class Step7Sections {
                     plog("round62 deferred TextureManager"
                             + " apply count=" + n
                             + " queue=" + heavyApplyQueue.size()
-                            + " screen=" + screenName()
+                    + " screen=" + screenName()
                             + " memUsedMB=" + memUsedMb()
                             + "\n");
                 continue;
@@ -3837,7 +3873,7 @@ public final class Step7Sections {
         double y = guiH - 28 + 10;
         if (progress != null) progress.line(
                 "desktop direct mouseClicked gui=" + x + "," + y
-                + " screen=" + screenName() + "\n");
+                    + " screen=" + screenName() + "\n");
         return minecraft.screen.mouseClicked(x, y, 0);
     }
 

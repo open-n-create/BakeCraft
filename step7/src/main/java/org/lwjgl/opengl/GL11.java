@@ -212,9 +212,59 @@ public final class GL11 {
             }
         return r;
     }
+    // Round 73: round72 VBO diag pj=NaN,NaN,NaN,NaN every
+    // draw: projection stack top is NaN, so NO 3D geometry
+    // can present (sky = clear color, HUD = ortho, both
+    // unaffected). Guard: a NaN-diag result multiplied into
+    // the PROJECTION stack is replaced with a sane
+    // perspective and logged once with the offending input,
+    // so terrain draws and the log names the source matrix.
+    private static int projNaN;
+    private static boolean projNaNLogged;
+    public static int projNaNCount() { return projNaN; }
+    private static boolean nanDiag(float[] m) {
+        return Float.isNaN(m[0]) || Float.isNaN(m[5])
+                || Float.isNaN(m[10]) || Float.isNaN(m[15]);
+    }
+    private static float[] sanePerspective() {
+        float aspect = viewport[3] > 0
+                ? (float) viewport[2] / (float) viewport[3]
+                : 1792f / 828f;
+        float f = 1f / (float) Math.tan(
+                Math.toRadians(70.0) / 2.0);
+        float[] m = new float[16];
+        m[0] = f / aspect; m[5] = f;
+        float near = 0.05f, far = 512f;
+        m[10] = (far + near) / (near - far);
+        m[11] = -1f;
+        m[14] = 2f * far * near / (near - far);
+        return m;
+    }
+    private static float[] saneProjection() {
+        float[] p = projection.peek();
+        if (p != null && nanDiag(p)) {
+            projNaN++;
+            return sanePerspective();
+        }
+        return p;
+    }
     private static void mulCurrent(float[] m) {
         Deque<float[]> s = stack();
-        s.push(multiply(s.pop(), m));
+        float[] prev = s.pop();
+        float[] r = multiply(prev, m);
+        if (matrixMode == GL_PROJECTION && nanDiag(r)) {
+            projNaN++;
+            if (!projNaNLogged) {
+                projNaNLogged = true;
+                System.out.println("round73 proj NaN input diag="
+                        + m[0] + "," + m[5] + "," + m[10] + ","
+                        + m[14] + "," + m[15] + " prev diag="
+                        + prev[0] + "," + prev[5] + ","
+                        + prev[10] + "," + prev[15]);
+            }
+            r = sanePerspective();
+        }
+        s.push(r);
     }
 
     // ---- matrix ----
@@ -695,7 +745,7 @@ public final class GL11 {
                 + " activeUnit=" + activeUnit;
         if (!GlNative.available) return;
         ensureFixedFunctionProgram();
-        float[] mvp = multiply(projection.peek(), modelView.peek());
+        float[] mvp = multiply(saneProjection(), modelView.peek());
         // Round 72: chunk pose translation must reach MVP;
         // log modelview translation + projection terms so a
         // lost/transposed chunk offset is visible in logs.
@@ -823,7 +873,7 @@ public final class GL11 {
             readVertex(colorPtr, idx, verts, o + 3, 4, currentColor);
             readVertex(texPtr, idx, verts, o + 7, 2, new float[]{0, 0});
         }
-        float[] mvp = multiply(projection.peek(), modelView.peek());
+        float[] mvp = multiply(saneProjection(), modelView.peek());
         if (rotatedDefault()) mvp = multiply(displayMatrix(), mvp);
         if (GlNative.available) ensureFixedFunctionProgram();
         boolean diagUseTex = texEnabled() && texPtr.enabled && boundTexture != 0;
