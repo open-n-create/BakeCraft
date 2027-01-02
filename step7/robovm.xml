@@ -85,5 +85,12 @@
          data.worldgen; tree-shaking strips them, builtin()
          snapshot copies empty registries. -->
     <pattern>net.minecraft.data.**</pattern>
+    <!-- Round 80: server reload crash NoClassDefFoundError
+         javax/imageio/ImageIO in updateStatusIcon once a
+         world icon.png exists. Shim classes are only reached
+         from that vanilla path; force-link so tree-shaking
+         keeps them. -->
+    <pattern>javax.imageio.**</pattern>
+    <pattern>java.awt.image.**</pattern>
   </forceLinkClasses>
 </config>

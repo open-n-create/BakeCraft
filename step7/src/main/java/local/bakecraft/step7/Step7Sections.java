@@ -308,6 +308,7 @@ public final class Step7Sections {
     private static boolean round74ProjLogged;
     private static long round76Kicked;
     private static int round76LastKick;
+    private static boolean round80RdRaised;
     private static long lastInWorldFailLogMs;
     private static boolean inWorld() {
         return minecraft != null && minecraft.level != null
@@ -904,6 +905,35 @@ public final class Step7Sections {
             } catch (Throwable t) {
                 inWorldFail("round74 proj sanitize", t);
             }
+            // Round 80: Brandon round79: UI works, could
+            // move, terrain after the bedrock would not
+            // generate. Load forces renderDistance=2 for
+            // memory, and IntegratedServer.tickServer sets
+            // server viewDistance=max(2, rd-1)=2, viewArea
+            // is 5x5 columns: walking reaches the loaded
+            // edge in ~32 blocks and edge sections fail
+            // hasAllNeighbors, so nothing ahead compiles.
+            // Once joined and settled (load peak past),
+            // raise rd to 4 through vanilla allChanged
+            // (recreates viewArea); server then raises view
+            // distance to 3 and streams a wider radius.
+            try {
+                if (!round80RdRaised && inWorldFrames > 300
+                        && minecraft.options.renderDistance
+                                < 4
+                        && memUsedMb() < 1100L) {
+                    round80RdRaised = true;
+                    int oldRd = minecraft.options
+                            .renderDistance;
+                    minecraft.options.renderDistance = 4;
+                    minecraft.levelRenderer.allChanged();
+                    plog("round80 renderDistance " + oldRd
+                            + "->4 memUsedMB=" + memUsedMb()
+                            + "\n");
+                }
+            } catch (Throwable t) {
+                inWorldFail("round80 rd raise", t);
+            }
             // Round 76: Brandon: terrain places BLOCK BY
             // BLOCK as he looks at it. Cause: our near
             // compile enqueue ran only in the 5s diag, and
@@ -949,7 +979,7 @@ public final class Step7Sections {
                                 rc.getOrigin();
                         double dx = o.getX() + 8 - px76;
                         double dz = o.getZ() + 8 - pz76;
-                        if (dx * dx + dz * dz >= 4096.0
+                        if (dx * dx + dz * dz >= 6400.0
                                 || o.getY() > 96) continue;
                         try {
                             if (!rc.hasAllNeighbors()) continue;
@@ -1295,7 +1325,58 @@ public final class Step7Sections {
             } catch (Throwable t) {
                 sections = "err:" + t;
             }
-            plog("round79 inworld kicked=" + round76Kicked
+            // Round 80 diag: split terrain-streaming
+            // walls. serverView + server player pos vs
+            // client pos: if server pos lags client,
+            // movement packets are not landing; if server
+            // pos tracks but clientChunks stays 49 and
+            // origins do not shift, chunk sending/cache
+            // is the wall; if chunks grow but layered
+            // does not, compile kick is the wall.
+            String serverInfo = "server=?";
+            try {
+                Object srv = minecraft.getSingleplayerServer();
+                if (srv != null) {
+                    Object pl = srv.getClass()
+                            .getMethod("getPlayerList")
+                            .invoke(srv);
+                    int vd = (Integer) pl.getClass()
+                            .getMethod("getViewDistance")
+                            .invoke(pl);
+                    java.util.List players =
+                            (java.util.List) pl.getClass()
+                            .getMethod("getPlayers")
+                            .invoke(pl);
+                    String sp = "none";
+                    if (!players.isEmpty()) {
+                        Object p0 = players.get(0);
+                        sp = (int) ((Double) p0.getClass()
+                                .getMethod("getX")
+                                .invoke(p0)).doubleValue()
+                            + "," + (int) ((Double) p0
+                                .getClass().getMethod("getY")
+                                .invoke(p0)).doubleValue()
+                            + "," + (int) ((Double) p0
+                                .getClass().getMethod("getZ")
+                                .invoke(p0)).doubleValue();
+                    }
+                    Object conn80 = fieldVal(minecraft,
+                            "pendingConnection");
+                    serverInfo = "rd=" + minecraft.options
+                            .renderDistance
+                            + " serverView=" + vd
+                            + " serverPos=" + sp
+                            + " sent=" + (conn80 == null
+                                ? "?" : fieldVal(conn80,
+                                    "sentPackets"))
+                            + " recv=" + (conn80 == null
+                                ? "?" : fieldVal(conn80,
+                                    "receivedPackets"));
+                }
+            } catch (Throwable t) {
+                serverInfo = "serverErr:" + t;
+            }
+            plog("round80 inworld kicked=" + round76Kicked
                     + " lastKick=" + round76LastKick
                     + " frames=" + inWorldFrames
                     + " ticks=" + inWorldTicks + " fps~" + fps
@@ -1310,6 +1391,7 @@ public final class Step7Sections {
                     + " vboVerts=" + GL11.vboVertexCount()
                     + " draws=" + GL11.drawCallCount()
                     + " eye=" + eye
+                    + " " + serverInfo
                     + " " + sections
                     + " projNaN=" + GL11.projNaNCount()
                     + " projSrc=" + GL11.projNaNDiag()
@@ -4034,6 +4116,21 @@ public final class Step7Sections {
                 && isWorldStartTap(beforeInput)) {
             worldLoadFrom = beforeInput;
             worldLoadBeforeScreen = beforeScreen;
+            // Round 80: save/quit/reload. Per-load state
+            // from the previous world must not leak into
+            // the next load: levelReadyCached=true would
+            // release deferred TextureManager applies
+            // before the new level exists, lift/rd-raise
+            // would never re-run, frame counters gate the
+            // lift window. (Reload server crash itself was
+            // ImageIO in updateStatusIcon, shimmed.)
+            levelReadyCached = false;
+            round72Lifted = false;
+            round80RdRaised = false;
+            fontRefreshed = false;
+            inWorldFrames = 0;
+            inWorldTicks = 0;
+            inWorldFirstFrameLogged = false;
             worldLoadFailure = null;
             worldLoadDone = false;
             worldLoadThreadStarted = false;
