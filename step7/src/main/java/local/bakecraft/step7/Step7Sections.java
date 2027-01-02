@@ -306,6 +306,8 @@ public final class Step7Sections {
     private static boolean inWorldFirstFrameLogged;
     private static boolean round72Lifted;
     private static boolean round74ProjLogged;
+    private static long round76Kicked;
+    private static int round76LastKick;
     private static long lastInWorldFailLogMs;
     private static boolean inWorld() {
         return minecraft != null && minecraft.level != null
@@ -563,6 +565,102 @@ public final class Step7Sections {
                     minecraft.options.fov = 70.0;
             } catch (Throwable t) {
                 inWorldFail("round74 proj sanitize", t);
+            }
+            // Round 76: Brandon: terrain places BLOCK BY
+            // BLOCK as he looks at it. Cause: our near
+            // compile enqueue ran only in the 5s diag, and
+            // vanilla setupRender (rerun on every camera
+            // rotation) REPLACES chunksToCompile and rebuilds
+            // renderChunks from the frustum BFS, discarding
+            // that enqueue; dirty sections then only compile
+            // when the BFS/frustum reaches them, i.e. where
+            // he looks, one section at a time (sync rebuild
+            // for near/player-dirty). Fix: every frame,
+            // directly start async rebuilds for ALL near
+            // dirty sections regardless of look direction,
+            // nearest first, capped per frame so fps holds.
+            // Uploads drain in vanilla compileChunksUntil.
+            try {
+                Object va76 = fieldVal(
+                        minecraft.levelRenderer, "viewArea");
+                Object disp76 = fieldVal(
+                        minecraft.levelRenderer,
+                        "chunkRenderDispatcher");
+                Object[] secs76 = va76 == null ? null
+                        : (Object[]) fieldVal(va76, "chunks");
+                round76LastKick = 0;
+                if (secs76 != null && disp76 != null) {
+                    final double px76 = minecraft.player.getX();
+                    final double pz76 = minecraft.player.getZ();
+                    java.util.List<net.minecraft.client
+                            .renderer.chunk
+                            .ChunkRenderDispatcher.RenderChunk>
+                            dirty76 = new java.util.ArrayList<
+                            net.minecraft.client.renderer.chunk
+                            .ChunkRenderDispatcher.RenderChunk>();
+                    for (Object sec : secs76) {
+                        if (sec == null) continue;
+                        net.minecraft.client.renderer.chunk
+                                .ChunkRenderDispatcher.RenderChunk
+                                rc = (net.minecraft.client
+                                .renderer.chunk
+                                .ChunkRenderDispatcher
+                                .RenderChunk) sec;
+                        if (!rc.isDirty()) continue;
+                        net.minecraft.core.BlockPos o =
+                                rc.getOrigin();
+                        double dx = o.getX() + 8 - px76;
+                        double dz = o.getZ() + 8 - pz76;
+                        if (dx * dx + dz * dz >= 4096.0
+                                || o.getY() > 96) continue;
+                        try {
+                            if (!rc.hasAllNeighbors()) continue;
+                        } catch (Throwable ignored) {}
+                        dirty76.add(rc);
+                    }
+                    java.util.Collections.sort(dirty76,
+                            new java.util.Comparator<
+                            net.minecraft.client.renderer.chunk
+                            .ChunkRenderDispatcher
+                            .RenderChunk>() {
+                        public int compare(
+                                net.minecraft.client.renderer
+                                .chunk.ChunkRenderDispatcher
+                                .RenderChunk a,
+                                net.minecraft.client.renderer
+                                .chunk.ChunkRenderDispatcher
+                                .RenderChunk b) {
+                            double da = Math.pow(
+                                    a.getOrigin().getX() + 8
+                                            - px76, 2)
+                                    + Math.pow(a.getOrigin()
+                                            .getZ() + 8 - pz76,
+                                            2);
+                            double db = Math.pow(
+                                    b.getOrigin().getX() + 8
+                                            - px76, 2)
+                                    + Math.pow(b.getOrigin()
+                                            .getZ() + 8 - pz76,
+                                            2);
+                            return Double.compare(da, db);
+                        }
+                    });
+                    int budget = 8;
+                    for (net.minecraft.client.renderer.chunk
+                            .ChunkRenderDispatcher.RenderChunk rc
+                            : dirty76) {
+                        if (budget-- <= 0) break;
+                        rc.rebuildChunkAsync(
+                                (net.minecraft.client.renderer
+                                .chunk.ChunkRenderDispatcher)
+                                disp76);
+                        rc.setNotDirty();
+                        round76Kicked++;
+                        round76LastKick++;
+                    }
+                }
+            } catch (Throwable t) {
+                inWorldFail("round76 compile kick", t);
             }
             RenderSystem.enableTexture();
             RenderSystem.enableCull();
@@ -854,7 +952,9 @@ public final class Step7Sections {
             } catch (Throwable t) {
                 sections = "err:" + t;
             }
-            plog("round74 inworld frames=" + inWorldFrames
+            plog("round76 inworld kicked=" + round76Kicked
+                    + " lastKick=" + round76LastKick
+                    + " frames=" + inWorldFrames
                     + " ticks=" + inWorldTicks + " fps~" + fps
                     + " pos=" + (int) minecraft.player.getX()
                     + "," + (int) minecraft.player.getY()
