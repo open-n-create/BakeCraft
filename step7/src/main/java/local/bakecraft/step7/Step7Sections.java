@@ -2923,9 +2923,29 @@ public final class Step7Sections {
         }
     }
 
+    private static long lastLoadGcMs;
     private static void pumpHeavyRestore() {
         if (heavyRestoreFuture == null
                 && heavyApplyQueue.isEmpty()) return;
+        // Round 75: round74 Buffet world crashed in
+        // LevelLoading, deferred count 9800+ mem 1.44GB.
+        // Count was rescans: yieldSleep pumped every 50ms,
+        // each scan re-queued the same deferred texture
+        // tasks and incremented. Park them: if nothing
+        // runnable, return without churn/count/log.
+        boolean anyRunnable = false;
+        for (Runnable r : heavyApplyQueue) {
+            if (r instanceof DeferredTextureApply
+                    && !levelReady()) continue;
+            if (r instanceof GatedApply
+                    && !modelReloadDone) continue;
+            anyRunnable = true;
+            break;
+        }
+        if (!anyRunnable
+                && !(heavyRestoreFuture != null
+                    && heavyRestoreFuture.isDone()))
+            return;
         // Round 37: budgeted apply pump (8ms/frame, at least
         // one task). Round 36's 1 task/frame at ~10 FPS meant
         // hundreds of apply tasks took minutes.
@@ -2955,15 +2975,6 @@ public final class Step7Sections {
             if (r instanceof DeferredTextureApply
                     && !levelReady()) {
                 deferred.add(r);
-                int n = deferredTextureApplies
-                        .incrementAndGet();
-                if (n == 1 || n % 200 == 0)
-                    plog("round62 deferred TextureManager"
-                            + " apply count=" + n
-                            + " queue=" + heavyApplyQueue.size()
-                    + " screen=" + screenName()
-                            + " memUsedMB=" + memUsedMb()
-                            + "\n");
                 continue;
             }
             stage("heavy-apply");
@@ -3352,6 +3363,19 @@ public final class Step7Sections {
         // doLoadLevel, Item/Block gated, memory 1.46GB.
         // Pump apply on main while waiting server.
         try { pumpHeavyRestore(); } catch (Throwable ignored) {}
+        // Round 75: Buffet/normal world gen climbs past
+        // 1.4GB before join (round73 superflat joined at
+        // ~850MB). Collect throttled while waiting so
+        // chunk-gen garbage does not jetsam the load.
+        long nowGc = System.currentTimeMillis();
+        if (nowGc - lastLoadGcMs > 5000L
+                && memUsedMb() > 1050L) {
+            lastLoadGcMs = nowGc;
+            System.gc();
+            plog("round75 load gc memUsedMB=" + memUsedMb()
+                    + " deferredParked="
+                    + heavyApplyQueue.size() + "\n");
+        }
         // Round 61 font: createFont only made a new Font
         // wrapper over same FontSet, it never re-uploaded
         // glyphs. Heavy no longer reruns FontManager, so
