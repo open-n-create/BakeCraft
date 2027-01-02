@@ -222,6 +222,10 @@ public final class GL11 {
     private static int projNaN;
     private static boolean projNaNLogged;
     public static int projNaNCount() { return projNaN; }
+    // Round 74: stdout is not in Brandon's copied log, so
+    // the NaN source diag must be readable by Step7/plog.
+    private static String projNaNDiag = "none";
+    public static String projNaNDiag() { return projNaNDiag; }
     private static boolean nanDiag(float[] m) {
         return Float.isNaN(m[0]) || Float.isNaN(m[5])
                 || Float.isNaN(m[10]) || Float.isNaN(m[15]);
@@ -256,11 +260,11 @@ public final class GL11 {
             projNaN++;
             if (!projNaNLogged) {
                 projNaNLogged = true;
-                System.out.println("round73 proj NaN input diag="
-                        + m[0] + "," + m[5] + "," + m[10] + ","
-                        + m[14] + "," + m[15] + " prev diag="
-                        + prev[0] + "," + prev[5] + ","
-                        + prev[10] + "," + prev[15]);
+                projNaNDiag = "input=" + m[0] + "," + m[5]
+                        + "," + m[10] + "," + m[14] + ","
+                        + m[15] + " prev=" + prev[0] + ","
+                        + prev[5] + "," + prev[10] + ","
+                        + prev[15];
             }
             r = sanePerspective();
         }

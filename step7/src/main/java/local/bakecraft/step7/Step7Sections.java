@@ -232,6 +232,15 @@ public final class Step7Sections {
             return f.get(o);
         } catch (Throwable t) { return null; }
     }
+    private static void setField(Object o, String name,
+            Object v) {
+        try {
+            java.lang.reflect.Field f =
+                o.getClass().getDeclaredField(name);
+            f.setAccessible(true);
+            f.set(o, v);
+        } catch (Throwable ignored) {}
+    }
     private static void tickPendingConnection() {
         if (minecraft == null) return;
         try {
@@ -296,6 +305,7 @@ public final class Step7Sections {
     private static long inWorldDiagFrames;
     private static boolean inWorldFirstFrameLogged;
     private static boolean round72Lifted;
+    private static boolean round74ProjLogged;
     private static long lastInWorldFailLogMs;
     private static boolean inWorld() {
         return minecraft != null && minecraft.level != null
@@ -504,6 +514,55 @@ public final class Step7Sections {
                 }
             } catch (Throwable t) {
                 inWorldFail("round72 lift", t);
+            }
+            // Round 74: only 2 giant blocks visible, chunks=1
+            // bfs=1 despite layered=20. NaN projection also
+            // poisons vanilla Frustum (built from the same
+            // Matrix4f in renderLevel), so setupRender BFS
+            // culls every neighbor section; GL guard alone
+            // only fixed drawing. Sanitize every GameRenderer
+            // input to getProjectionMatrix/getFov before
+            // render, NaN-safe (NaN comparisons are false, so
+            // round70 fov range check missed NaN). Log once.
+            try {
+                Object gr = minecraft.gameRenderer;
+                float zoom = ((Float) fieldVal(gr, "zoom"))
+                        .floatValue();
+                float gfov = ((Float) fieldVal(gr, "fov"))
+                        .floatValue();
+                float gold = ((Float) fieldVal(gr, "oldFov"))
+                        .floatValue();
+                float grd = ((Float) fieldVal(gr,
+                        "renderDistance")).floatValue();
+                boolean bad = !(zoom > 0f) || zoom > 4f
+                        || !(gfov >= 0.1f) || gfov > 1.5f
+                        || !(gold >= 0.1f) || gold > 1.5f
+                        || !(minecraft.options.fov >= 30.0)
+                        || minecraft.options.fov > 110.0;
+                if (!round74ProjLogged || bad) {
+                    round74ProjLogged = true;
+                    plog("round74 projFields zoom=" + zoom
+                            + " fov=" + gfov + " oldFov=" + gold
+                            + " renderDist=" + grd
+                            + " optsFov="
+                            + minecraft.options.fov
+                            + " win=" + minecraft.getWindow()
+                                    .getWidth() + "x"
+                            + minecraft.getWindow()
+                                    .getHeight()
+                            + " bad=" + bad + "\n");
+                }
+                if (!(zoom > 0f) || zoom > 4f)
+                    setField(gr, "zoom", 1.0f);
+                if (!(gfov >= 0.1f) || gfov > 1.5f)
+                    setField(gr, "fov", 1.0f);
+                if (!(gold >= 0.1f) || gold > 1.5f)
+                    setField(gr, "oldFov", 1.0f);
+                if (!(minecraft.options.fov >= 30.0)
+                        || minecraft.options.fov > 110.0)
+                    minecraft.options.fov = 70.0;
+            } catch (Throwable t) {
+                inWorldFail("round74 proj sanitize", t);
             }
             RenderSystem.enableTexture();
             RenderSystem.enableCull();
@@ -755,8 +814,14 @@ public final class Step7Sections {
                                     .MOTION_BLOCKING,
                             (int) Math.floor(px),
                             (int) Math.floor(pz));
-                    camInfo = "cam=" + (int) cp.x + ","
-                            + (int) cp.y + "," + (int) cp.z
+                    camInfo = "cam=" + String.format(
+                                    "%.2f,%.2f,%.2f",
+                                    cp.x, cp.y, cp.z)
+                            + " eyeH=" + String.format("%.2f",
+                                    minecraft.player
+                                            .getEyeHeight())
+                            + " feetY=" + String.format("%.2f",
+                                    minecraft.player.getY())
                             + " camRot=" + (int) cam.getXRot()
                             + "/" + (int) cam.getYRot()
                             + " surf=" + surf
@@ -789,7 +854,7 @@ public final class Step7Sections {
             } catch (Throwable t) {
                 sections = "err:" + t;
             }
-            plog("round73 inworld frames=" + inWorldFrames
+            plog("round74 inworld frames=" + inWorldFrames
                     + " ticks=" + inWorldTicks + " fps~" + fps
                     + " pos=" + (int) minecraft.player.getX()
                     + "," + (int) minecraft.player.getY()
@@ -804,6 +869,14 @@ public final class Step7Sections {
                     + " eye=" + eye
                     + " " + sections
                     + " projNaN=" + GL11.projNaNCount()
+                    + " projSrc=" + GL11.projNaNDiag()
+                    + " ctrl=camMove:ok,input:"
+                    + (minecraft.player.input == null
+                            ? "null" : "present")
+                    + ",abilities:mayfly="
+                    + minecraft.player.abilities.mayfly
+                    + "/flying="
+                    + minecraft.player.abilities.flying
                     + " screen=" + screenName()
                     + " memUsedMB=" + memUsedMb()
                     + " glErr=0x" + Integer.toHexString(
